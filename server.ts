@@ -1230,26 +1230,28 @@ async function resolveAssetToLocalFile(rawUrl: string | undefined, jobDir: strin
 
   const res = await fetchSafeStockUrl(safeUrl, {
     headers: { 'User-Agent': 'LIMKO-AI-VideoMaker/1.0' },
-    signal: AbortSignal.timeout(45_000),
-  });
-  if (!res.ok || !res.body) {
-    throw new Error(`Could not fetch media (${res.status}) for ${label}`);
+    signal: AbortSignal.timeout(30_000),
+  }).catch(() => null);
+  if (!res || !res.ok || !res.body) {
+    return null;
   }
   const declaredLen = Number(res.headers.get('content-length') || '0');
   if (Number.isFinite(declaredLen) && declaredLen > MAX_REMOTE_MEDIA_BYTES) {
-    throw new Error(`Media file too large (>150MB) for ${label}`);
+    return null;
   }
   const contentType = res.headers.get('content-type') || '';
   const ext = safeExt(safeUrl.pathname, contentType);
   const dest = path.resolve(jobDir, `${label}${ext === '.bin' ? '.mp4' : ext}`);
   if (!isInside(jobDir, dest)) return null;
 
-  const arrBuf = await res.arrayBuffer();
-  if (arrBuf.byteLength > MAX_REMOTE_MEDIA_BYTES) {
-    throw new Error(`Media file too large (>150MB) for ${label}`);
+  try {
+    const arrBuf = await res.arrayBuffer();
+    if (arrBuf.byteLength > MAX_REMOTE_MEDIA_BYTES) return null;
+    await fsp.writeFile(dest, Buffer.from(arrBuf));
+    return dest;
+  } catch {
+    return null;
   }
-  await fsp.writeFile(dest, Buffer.from(arrBuf));
-  return dest;
 }
 
 function escapeFilterPath(p: string): string {
@@ -1368,8 +1370,8 @@ async function processExportJob(job: ExportJob, payload: ExportRequestBody): Pro
         }
         baseVideoLabel = '[vbase]';
       } else {
-        // Clean dark canvas when scene has no video/image assigned yet
-        args.push('-f', 'lavfi', '-t', duration.toFixed(2), '-i', `color=c=#111520:s=${width}x${height}:r=${fps}`);
+        // Clean cinematic purple/indigo canvas when scene has no video/image assigned yet
+        args.push('-f', 'lavfi', '-t', duration.toFixed(2), '-i', `color=c=#2E1065:s=${width}x${height}:r=${fps}`);
         const vIdx = inputIdx++;
         filters.push(`[${vIdx}:v]setsar=1,format=yuv420p[vbase]`);
         baseVideoLabel = '[vbase]';
