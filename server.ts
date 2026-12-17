@@ -1132,21 +1132,20 @@ function buildAssSubtitle(
   const hasDevanagari = /[\u0900-\u097F]/.test(text);
   const fontName = hasDevanagari ? 'Noto Sans Devanagari' : 'Noto Sans';
   const scaleFactor = Math.min(width, height) / 720;
-  const fontSize = Math.max(18, Math.round((style.fontSize || 34) * scaleFactor * 1.15));
+  const fontSize = Math.max(20, Math.round((style.fontSize || 36) * scaleFactor * 1.2));
   const alignment = style.position === 'top' ? 8 : style.position === 'center' ? 5 : 2;
-  const marginV = Math.round(height * (style.position === 'center' ? 0.04 : 0.085));
-  const marginLR = Math.round(width * 0.06);
+  const marginV = Math.round(height * (style.position === 'center' ? 0.05 : 0.095));
+  const marginLR = Math.round(width * 0.07);
   const primary = hexToAssColor(style.textColor || '#FFFFFF', 1);
-  const bgOpacity = Math.max(0, Math.min(1, style.bgOpacity ?? 0.65));
-  const borderStyle = bgOpacity > 0.05 ? 3 : 1;
+  const bgOpacity = Math.max(0.15, Math.min(1, style.bgOpacity ?? 0.78));
   const backColour = hexToAssColor(style.bgColor || '#090B11', bgOpacity);
-  const outlineColour = bgOpacity > 0.05 ? backColour : '&H00000000';
-  const outline = bgOpacity > 0.05 ? Math.max(6, Math.round(fontSize * 0.25)) : Math.max(2, Math.round(fontSize * 0.08));
-  const boldFlag = style.bold ? -1 : 0;
+  const outlineColour = '&H00000000';
+  const outline = Math.max(3, Math.round(fontSize * 0.12));
+  const shadow = Math.max(2, Math.round(fontSize * 0.15));
+  const boldFlag = style.bold ? -1 : -1; // Fliki style is always clean bold
 
-  // Split long narration text into readable timed chunks (max ~10 words each)
   const words = text.replace(/\r?\n/g, ' ').trim().split(/\s+/).filter(Boolean);
-  const maxWordsPerChunk = width < height ? 7 : 12;
+  const maxWordsPerChunk = width < height ? 6 : 10;
   const chunks: string[] = [];
   for (let i = 0; i < words.length; i += maxWordsPerChunk) {
     chunks.push(words.slice(i, i + maxWordsPerChunk).join(' '));
@@ -1159,7 +1158,7 @@ function buildAssSubtitle(
   for (let i = 0; i < chunks.length; i++) {
     const share = (chunks[i].length / totalChars) * duration;
     const start = cursor;
-    const end = i === chunks.length - 1 ? duration : Math.min(duration, cursor + Math.max(0.8, share));
+    const end = i === chunks.length - 1 ? duration : Math.min(duration, cursor + Math.max(0.75, share));
     cursor = end;
     const escaped = chunks[i]
       .replace(/\\/g, '\\\\')
@@ -1178,7 +1177,7 @@ function buildAssSubtitle(
     '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    `Style: Default,${fontName},${fontSize},${primary},${primary},${outlineColour},${backColour},${boldFlag},0,0,0,100,100,0,0,${borderStyle},${outline},0,${alignment},${marginLR},${marginLR},${marginV},1`,
+    `Style: Default,${fontName},${fontSize},${primary},&H000000FF,${outlineColour},${backColour},${boldFlag},0,0,0,100,100,0,0,3,${outline},${shadow},${alignment},${marginLR},${marginLR},${marginV},1`,
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
