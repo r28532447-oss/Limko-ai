@@ -1,6 +1,5 @@
 import type { CharacterAsset, ExportJobState, Project, Scene, SubtitleStyle } from '../types';
-import { ensureServerMediaUrl, resolvePlayableUrl, uploadBlobToServer } from './storage';
-import { renderSvgCharacterToPngBlob } from './svgCharacter';
+import { ensureServerMediaUrl, resolvePlayableUrl } from './storage';
 
 export type ExportProgressCallback = (state: ExportJobState) => void;
 
@@ -29,7 +28,6 @@ export async function exportViaServer(
   signal: AbortSignal
 ): Promise<void> {
   const charMap = new Map(characters.map((c) => [c.id, c]));
-  const uploadedSvgCache = new Map<string, string>();
 
   onProgress({
     active: true,
@@ -57,18 +55,8 @@ export async function exportViaServer(
     let characterImageUrl: string | undefined;
     if (sc.character?.characterId) {
       const char = charMap.get(sc.character.characterId);
-      if (char) {
-        if (char.kind === 'svg-2d' && char.svgConfig) {
-          let cached = uploadedSvgCache.get(char.id);
-          if (!cached) {
-            const png = await renderSvgCharacterToPngBlob(char.svgConfig, true, 2);
-            cached = await uploadBlobToServer(png, `${char.id}.png`);
-            uploadedSvgCache.set(char.id, cached);
-          }
-          characterImageUrl = cached;
-        } else if (char.imageUrl) {
-          characterImageUrl = await ensureServerMediaUrl(char.imageUrl, `char_${char.id}`);
-        }
+      if (char?.imageUrl) {
+        characterImageUrl = await ensureServerMediaUrl(char.imageUrl, `char_${char.id}`);
       }
     }
 
@@ -378,16 +366,9 @@ export async function exportViaBrowser(
     let charImg: HTMLImageElement | null = null;
     if (sc.character?.characterId) {
       const ch = charMap.get(sc.character.characterId);
-      if (ch) {
-        if (ch.kind === 'svg-2d' && ch.svgConfig) {
-          const blob = await renderSvgCharacterToPngBlob(ch.svgConfig, true, 2);
-          const u = URL.createObjectURL(blob);
-          charImg = await loadImage(u).catch(() => null);
-          URL.revokeObjectURL(u);
-        } else if (ch.imageUrl && ch.kind !== 'uploaded-video') {
-          const ru = await resolvePlayableUrl(ch.imageUrl);
-          if (ru) charImg = await loadImage(ru).catch(() => null);
-        }
+      if (ch?.imageUrl && ch.kind !== 'uploaded-video') {
+        const ru = await resolvePlayableUrl(ch.imageUrl);
+        if (ru) charImg = await loadImage(ru).catch(() => null);
       }
     }
 

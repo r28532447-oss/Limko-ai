@@ -6,6 +6,7 @@ const LS_SETTINGS = 'limko_ai_settings_v1';
 const LS_CHARACTERS = 'limko_ai_characters_v1';
 const LS_MUSIC = 'limko_ai_music_v1';
 const LS_CLIPS = 'limko_ai_motion_clips_v1';
+const LS_USED_MEDIA = 'limko_ai_used_media_v1';
 
 const DB_NAME = 'limko_ai_media_store';
 const DB_VERSION = 1;
@@ -175,6 +176,25 @@ export function loadProjects(): Project[] {
 
 export function saveProjects(projects: Project[]): void {
   safeWriteJson(LS_PROJECTS, projects);
+}
+
+export function loadUsedMediaUrls(): string[] {
+  const list = safeReadJson<string[]>(LS_USED_MEDIA, []);
+  return Array.isArray(list) ? list.filter((x) => typeof x === 'string' && x.length > 0) : [];
+}
+
+export function recordUsedMediaUrls(urls: string[]): void {
+  if (urls.length === 0) return;
+  const existing = loadUsedMediaUrls();
+  const merged: string[] = [];
+  const seen = new Set<string>();
+  for (const u of [...urls, ...existing]) {
+    if (!u || seen.has(u)) continue;
+    seen.add(u);
+    merged.push(u);
+    if (merged.length >= 300) break;
+  }
+  safeWriteJson(LS_USED_MEDIA, merged);
 }
 
 export function loadSettings(): StudioSettings {

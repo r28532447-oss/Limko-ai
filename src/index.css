@@ -91,6 +91,11 @@
   100% { transform: scale(1.1) translate3d(3%, 0, 0); }
 }
 
+@keyframes kenBurnsPanLeft {
+  0% { transform: scale(1.1) translate3d(3%, 0, 0); }
+  100% { transform: scale(1.1) translate3d(-3%, 0, 0); }
+}
+
 @keyframes sceneFadeIn {
   0% { opacity: 0; }
   100% { opacity: 1; }

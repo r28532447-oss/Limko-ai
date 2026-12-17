@@ -32,14 +32,23 @@ const ALLOWED_EXTS = new Set([
 ]);
 
 const ALLOWED_STOCK_HOSTS = new Set([
+  'api.openverse.org',
+  'live.staticflickr.com',
   'upload.wikimedia.org',
   'commons.wikimedia.org',
+  'en.wikipedia.org',
   'images-assets.nasa.gov',
   'images-api.nasa.gov',
+  'archive.org',
   'videos.pexels.com',
   'images.pexels.com',
   'api.pexels.com',
 ]);
+
+const ALLOWED_STOCK_HOST_PATTERNS = [
+  /^farm[1-9]\.staticflickr\.com$/,
+  /^[a-z0-9-]+\.us\.archive\.org$/,
+];
 
 const MIME_MAP: Record<string, string> = {
   '.mp4': 'video/mp4',
@@ -86,7 +95,9 @@ function isSafeStockUrl(raw: string): URL | null {
     ) {
       return null;
     }
-    if (!ALLOWED_STOCK_HOSTS.has(host)) return null;
+    if (!ALLOWED_STOCK_HOSTS.has(host) && !ALLOWED_STOCK_HOST_PATTERNS.some((re) => re.test(host))) {
+      return null;
+    }
     return parsed;
   } catch {
     return null;
@@ -292,10 +303,11 @@ setInterval(() => {
   void cleanupOldFiles();
 }, 30 * 60 * 1000).unref();
 
-// --- Free Stock Video Search ---
+// --- Free Stock Video & Photo Search ---
 interface StockClip {
   id: string;
   title: string;
+  mediaType: 'video' | 'image';
   thumbnail: string;
   videoUrl: string;
   proxyUrl: string;
@@ -303,10 +315,21 @@ interface StockClip {
   width: number;
   height: number;
   orientation: 'portrait' | 'landscape' | 'square';
-  source: 'Wikimedia Commons' | 'NASA' | 'Pexels';
+  source: 'Openverse' | 'Wikimedia Commons' | 'Wikipedia' | 'NASA' | 'Internet Archive' | 'Pexels';
   author: string;
   license: string;
   pageUrl: string;
+}
+
+const DIRECT_IMAGE_HOSTS = new Set([
+  'live.staticflickr.com',
+  'upload.wikimedia.org',
+  'images-assets.nasa.gov',
+  'images.pexels.com',
+]);
+
+function isSpaceOrScienceQuery(query: string): boolean {
+  return /\b(space|earth|planet|globe|nasa|rocket|launch|astronaut|orbit|satellite|station|cosmos|universe|galaxy|nebula|mars|moon|lunar|solar|sun|sunrise|star|stars|eclipse|comet|asteroid|sky|cloud|clouds|atmosphere|weather|storm|hurricane|volcano|science|laboratory|research|ocean|glacier|climate|airplane|flight|aviation)\b/i.test(query);
 }
 
 function getOrientation(w: number, h: number): 'portrait' | 'landscape' | 'square' {
@@ -321,24 +344,28 @@ function stripHtml(text: string): string {
   return text.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
 }
 
-async function searchWikimedia(query: string, limitCount: number): Promise<StockClip[]> {
+async function searchWikimedia(query: string, limitCount: number, page = 1): Promise<StockClip[]> {
   const url = new URL('https://commons.wikimedia.org/w/api.php');
   url.searchParams.set('action', 'query');
   url.searchParams.set('format', 'json');
   url.searchParams.set('generator', 'search');
   url.searchParams.set('gsrnamespace', '6');
   url.searchParams.set('gsrsearch', `${query} filetype:video`);
-  url.searchParams.set('gsrlimit', String(Math.min(limitCount * 2, 24)));
+  url.searchParams.set('gsrlimit', String(Math.min(limitCount * 2, 20)));
+  if (page > 1) {
+    url.searchParams.set('gsroffset', String((page - 1) * Math.min(limitCount, 10)));
+  }
   url.searchParams.set('prop', 'videoinfo');
   url.searchParams.set('viprop', 'url|size|mime|extmetadata|derivatives');
   url.searchParams.set('viurlwidth', '640');
 
   const res = await fetch(url, {
-    headers: { 'User-Agent': 'LIMKO-AI-VideoMaker/1.0 (free-browser-studio)' },
-    signal: AbortSignal.timeout(9000),
+    headers: { 'User-Agent': 'LIMKOAIStudio/1.0 (free-browser-video-maker)' },
+    signal: AbortSignal.timeout(7000),
   });
   if (!res.ok) throw new Error(`Wikimedia HTTP ${res.status}`);
   const data = (await res.json()) as {
+    error?: { code?: string; info?: string };
     query?: {
       pages?: Record<string, {
         pageid: number;
@@ -361,10 +388,13 @@ async function searchWikimedia(query: string, limitCount: number): Promise<Stock
     };
   };
 
+  if (data.error) {
+    throw new Error(data.error.info || data.error.code || 'Wikimedia search unavailable');
+  }
   const pages = Object.values(data.query?.pages ?? {});
   const clips: StockClip[] = [];
-  for (const page of pages) {
-    const info = page.videoinfo?.[0];
+  for (const pageItem of pages) {
+    const info = pageItem.videoinfo?.[0];
     if (!info) continue;
     const derivatives = info.derivatives ?? [];
     // Prefer a browser-friendly MP4 or medium-res WebM (480p–720p) for fast playback & export
@@ -387,13 +417,14 @@ async function searchWikimedia(query: string, limitCount: number): Promise<Stock
     const dur = Math.round(info.duration || 0);
     if (dur > 600) continue; // skip huge feature-length files
     const thumb = info.thumburl ? (info.thumburl.startsWith('//') ? `https:${info.thumburl}` : info.thumburl) : '';
-    const cleanTitle = page.title.replace(/^File:/i, '').replace(/\.[^.]+$/, '').replace(/_/g, ' ').slice(0, 90);
+    const cleanTitle = pageItem.title.replace(/^File:/i, '').replace(/\.[^.]+$/, '').replace(/_/g, ' ').slice(0, 90);
     const author = stripHtml(info.extmetadata?.Artist?.value || 'Wikimedia Contributor').slice(0, 60);
     const license = stripHtml(info.extmetadata?.LicenseShortName?.value || 'Free Media License').slice(0, 40);
 
     clips.push({
-      id: `wm-${page.pageid}`,
+      id: `wm-${pageItem.pageid}`,
       title: cleanTitle,
+      mediaType: 'video',
       thumbnail: thumb,
       videoUrl: rawSrc,
       proxyUrl: `/api/stock/proxy?url=${encodeURIComponent(rawSrc)}`,
@@ -411,10 +442,11 @@ async function searchWikimedia(query: string, limitCount: number): Promise<Stock
   return clips;
 }
 
-async function searchNasa(query: string, limitCount: number): Promise<StockClip[]> {
+async function searchNasa(query: string, limitCount: number, page = 1): Promise<StockClip[]> {
   const url = new URL('https://images-api.nasa.gov/search');
   url.searchParams.set('q', query);
   url.searchParams.set('media_type', 'video');
+  url.searchParams.set('page', String(page));
   url.searchParams.set('page_size', String(Math.min(limitCount, 8)));
 
   const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
@@ -454,6 +486,7 @@ async function searchNasa(query: string, limitCount: number): Promise<StockClip[
         clips.push({
           id: `nasa-${meta.nasa_id}`,
           title: (meta.title || meta.nasa_id).slice(0, 90),
+          mediaType: 'video',
           thumbnail: thumb,
           videoUrl: safeVideo,
           proxyUrl: `/api/stock/proxy?url=${encodeURIComponent(safeVideo)}`,
@@ -475,11 +508,287 @@ async function searchNasa(query: string, limitCount: number): Promise<StockClip[
   return clips;
 }
 
-async function searchPexels(query: string, orientation: string, limitCount: number): Promise<StockClip[]> {
+async function searchNasaImages(query: string, limitCount: number, page = 1): Promise<StockClip[]> {
+  const url = new URL('https://images-api.nasa.gov/search');
+  url.searchParams.set('q', query);
+  url.searchParams.set('media_type', 'image');
+  url.searchParams.set('page', String(page));
+  url.searchParams.set('page_size', String(Math.min(limitCount, 10)));
+
+  const res = await fetch(url, { signal: AbortSignal.timeout(7000) });
+  if (!res.ok) throw new Error(`NASA image HTTP ${res.status}`);
+  const data = (await res.json()) as {
+    collection?: {
+      items?: Array<{
+        data?: Array<{ nasa_id?: string; title?: string; center?: string }>;
+        links?: Array<{ href?: string; rel?: string; render?: string }>;
+      }>;
+    };
+  };
+
+  const clips: StockClip[] = [];
+  for (const item of data.collection?.items ?? []) {
+    const meta = item.data?.[0];
+    if (!meta?.nasa_id) continue;
+    const preview = item.links?.find((l) => l.rel === 'preview' && l.href)?.href?.replace(/^http:/, 'https:');
+    if (!preview || !isSafeStockUrl(preview)) continue;
+    const highRes = preview.replace(/~thumb\.jpg$/i, '~medium.jpg');
+    const chosen = isSafeStockUrl(highRes) ? highRes : preview;
+    clips.push({
+      id: `nasa-img-${meta.nasa_id}`,
+      title: (meta.title || meta.nasa_id).slice(0, 90),
+      mediaType: 'image',
+      thumbnail: preview,
+      videoUrl: chosen,
+      proxyUrl: `/api/stock/proxy?url=${encodeURIComponent(chosen)}`,
+      duration: 0,
+      width: 1280,
+      height: 853,
+      orientation: 'landscape',
+      source: 'NASA',
+      author: meta.center || 'NASA',
+      license: 'Public Domain',
+      pageUrl: `https://images.nasa.gov/details/${encodeURIComponent(meta.nasa_id)}`,
+    });
+    if (clips.length >= limitCount) break;
+  }
+  return clips;
+}
+
+async function searchOpenverseImages(
+  query: string,
+  orientation: string,
+  limitCount: number,
+  page = 1,
+  strictMode = true
+): Promise<StockClip[]> {
+  const url = new URL('https://api.openverse.org/v1/images/');
+  url.searchParams.set('q', query);
+  url.searchParams.set('page', String(Math.max(1, Math.min(20, page))));
+  url.searchParams.set('page_size', String(Math.min(Math.max(limitCount + 8, 16), 20)));
+  url.searchParams.set('mature', 'false');
+  if (strictMode) {
+    url.searchParams.set('category', 'photograph');
+    url.searchParams.set('license_type', 'modification');
+    if (orientation === 'landscape') url.searchParams.set('aspect_ratio', 'wide');
+    else if (orientation === 'portrait') url.searchParams.set('aspect_ratio', 'tall');
+    else if (orientation === 'square') url.searchParams.set('aspect_ratio', 'square');
+  }
+
+  const res = await fetch(url, {
+    headers: { 'User-Agent': 'LIMKOAIStudio/1.0 (free-browser-video-maker)' },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) throw new Error(`Openverse HTTP ${res.status}`);
+  const data = (await res.json()) as {
+    results?: Array<{
+      id?: string;
+      title?: string;
+      url?: string;
+      thumbnail?: string;
+      foreign_landing_url?: string;
+      creator?: string;
+      license?: string;
+      width?: number;
+      height?: number;
+    }>;
+  };
+
+  const clips: StockClip[] = [];
+  for (const r of data.results ?? []) {
+    if (!r.id) continue;
+    const rawUrl = (r.url || '').replace(/^http:/, 'https:');
+    const thumbRaw = (r.thumbnail || `https://api.openverse.org/v1/images/${r.id}/thumb/`).replace(/^http:/, 'https:');
+
+    let chosenUrl = '';
+    const parsedDirect = isSafeStockUrl(rawUrl);
+    if (
+      parsedDirect &&
+      (DIRECT_IMAGE_HOSTS.has(parsedDirect.hostname.toLowerCase()) ||
+        /^farm[1-9]\.staticflickr\.com$/.test(parsedDirect.hostname.toLowerCase()))
+    ) {
+      chosenUrl = parsedDirect.toString();
+    } else if (isSafeStockUrl(thumbRaw)) {
+      chosenUrl = `${thumbRaw}${thumbRaw.includes('?') ? '&' : '?'}full_size=true`;
+    }
+    if (!chosenUrl) continue;
+
+    const w = r.width || 1024;
+    const h = r.height || 683;
+    const cleanTitle = stripHtml(r.title || query).replace(/[_]+/g, ' ').trim().slice(0, 90) || query;
+    const lic = (r.license || 'cc').toUpperCase();
+    clips.push({
+      id: `ov-${r.id}`,
+      title: cleanTitle,
+      mediaType: 'image',
+      thumbnail: `/api/stock/proxy?url=${encodeURIComponent(thumbRaw)}`,
+      videoUrl: chosenUrl,
+      proxyUrl: `/api/stock/proxy?url=${encodeURIComponent(chosenUrl)}`,
+      duration: 0,
+      width: w,
+      height: h,
+      orientation: getOrientation(w, h),
+      source: 'Openverse',
+      author: stripHtml(r.creator || 'Openverse Creator').slice(0, 60),
+      license: lic.startsWith('CC') || lic === 'PDM' ? lic : `CC ${lic}`,
+      pageUrl: r.foreign_landing_url || `https://openverse.org/image/${r.id}`,
+    });
+    if (clips.length >= limitCount) break;
+  }
+
+  if (clips.length < 4 && strictMode) {
+    const extra = await searchOpenverseImages(query, orientation, limitCount, page, false);
+    const seen = new Set(clips.map((c) => c.id));
+    for (const c of extra) {
+      if (!seen.has(c.id)) {
+        seen.add(c.id);
+        clips.push(c);
+        if (clips.length >= limitCount) break;
+      }
+    }
+  }
+  return clips;
+}
+
+async function searchWikipediaImages(query: string, limitCount: number, page = 1): Promise<StockClip[]> {
+  const url = new URL('https://en.wikipedia.org/w/api.php');
+  url.searchParams.set('action', 'query');
+  url.searchParams.set('format', 'json');
+  url.searchParams.set('generator', 'search');
+  url.searchParams.set('gsrsearch', query);
+  url.searchParams.set('gsrlimit', String(Math.min(limitCount * 2, 16)));
+  if (page > 1) {
+    url.searchParams.set('gsroffset', String((page - 1) * 8));
+  }
+  url.searchParams.set('prop', 'pageimages');
+  url.searchParams.set('pithumbsize', '1280');
+
+  const res = await fetch(url, {
+    headers: { 'User-Agent': 'LIMKOAIStudio/1.0 (free-browser-video-maker)' },
+    signal: AbortSignal.timeout(7000),
+  });
+  if (!res.ok) throw new Error(`Wikipedia HTTP ${res.status}`);
+  const data = (await res.json()) as {
+    error?: { code?: string };
+    query?: {
+      pages?: Record<string, {
+        pageid: number;
+        title: string;
+        thumbnail?: { source?: string; width?: number; height?: number };
+      }>;
+    };
+  };
+  if (data.error) throw new Error(data.error.code || 'Wikipedia search error');
+
+  const clips: StockClip[] = [];
+  for (const p of Object.values(data.query?.pages ?? {})) {
+    const src = p.thumbnail?.source?.split('?')[0] || '';
+    const w = p.thumbnail?.width || 0;
+    const h = p.thumbnail?.height || 0;
+    if (!src || w < 480 || h < 280) continue;
+    if (/\.svg(\.png)?$/i.test(src) || /flag_of|coat_of_arms|logo|icon|map\./i.test(src)) continue;
+    if (!isSafeStockUrl(src)) continue;
+    clips.push({
+      id: `wp-${p.pageid}`,
+      title: p.title.slice(0, 90),
+      mediaType: 'image',
+      thumbnail: `/api/stock/proxy?url=${encodeURIComponent(src)}`,
+      videoUrl: src,
+      proxyUrl: `/api/stock/proxy?url=${encodeURIComponent(src)}`,
+      duration: 0,
+      width: w,
+      height: h,
+      orientation: getOrientation(w, h),
+      source: 'Wikipedia',
+      author: 'Wikimedia Commons',
+      license: 'Free Media License',
+      pageUrl: `https://en.wikipedia.org/?curid=${p.pageid}`,
+    });
+    if (clips.length >= limitCount) break;
+  }
+  return clips;
+}
+
+async function searchInternetArchiveVideos(query: string, limitCount: number, page = 1): Promise<StockClip[]> {
+  const cleanQ = query.replace(/[^a-zA-Z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleanQ) return [];
+  const url = new URL('https://archive.org/advancedsearch.php');
+  url.searchParams.set(
+    'q',
+    `(${cleanQ}) AND mediatype:movies AND collection:(stock_footage OR opensource_movies) AND format:MPEG4`
+  );
+  url.searchParams.append('fl[]', 'identifier,title,creator');
+  url.searchParams.set('rows', String(Math.min(limitCount + 3, 6)));
+  url.searchParams.set('page', String(Math.max(1, Math.min(10, page))));
+  url.searchParams.set('output', 'json');
+
+  const res = await fetch(url, { signal: AbortSignal.timeout(7000) });
+  if (!res.ok) throw new Error(`Internet Archive HTTP ${res.status}`);
+  const data = (await res.json()) as {
+    response?: {
+      docs?: Array<{ identifier?: string; title?: string; creator?: string | string[] }>;
+    };
+  };
+
+  const docs = (data.response?.docs ?? []).slice(0, Math.min(limitCount, 4));
+  const clips: StockClip[] = [];
+
+  await Promise.all(
+    docs.map(async (doc) => {
+      const id = doc.identifier;
+      if (!id || !/^[a-zA-Z0-9._-]+$/.test(id)) return;
+      try {
+        const mRes = await fetch(`https://archive.org/metadata/${encodeURIComponent(id)}/files`, {
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!mRes.ok) return;
+        const mData = (await mRes.json()) as {
+          result?: Array<{ name?: string; size?: string; length?: string; width?: string; height?: string }>;
+        };
+        const files = mData.result ?? [];
+        const mp4 =
+          files.find((f) => f.name && /\.ia\.mp4$/i.test(f.name) && Number(f.size) > 80_000 && Number(f.size) < 25 * 1024 * 1024) ||
+          files.find((f) => f.name && /\.mp4$/i.test(f.name) && Number(f.size) > 80_000 && Number(f.size) < 25 * 1024 * 1024);
+        if (!mp4?.name) return;
+        const encodedPath = mp4.name.split('/').map((seg) => encodeURIComponent(seg)).join('/');
+        const rawUrl = `https://archive.org/download/${encodeURIComponent(id)}/${encodedPath}`;
+        if (!isSafeStockUrl(rawUrl)) return;
+        const dur = Math.round(Number(mp4.length) || 10);
+        if (dur > 600) return;
+        const w = Number(mp4.width) || 1280;
+        const h = Number(mp4.height) || 720;
+        const creatorStr = Array.isArray(doc.creator) ? doc.creator[0] : doc.creator;
+        clips.push({
+          id: `ia-${id}`,
+          title: stripHtml(String(doc.title || id)).slice(0, 90),
+          mediaType: 'video',
+          thumbnail: `https://archive.org/services/img/${encodeURIComponent(id)}`,
+          videoUrl: rawUrl,
+          proxyUrl: `/api/stock/proxy?url=${encodeURIComponent(rawUrl)}`,
+          duration: dur || 10,
+          width: w,
+          height: h,
+          orientation: getOrientation(w, h),
+          source: 'Internet Archive',
+          author: stripHtml(creatorStr || 'Internet Archive').slice(0, 60),
+          license: 'Public Domain / CC',
+          pageUrl: `https://archive.org/details/${encodeURIComponent(id)}`,
+        });
+      } catch {
+        // skip individual failing item
+      }
+    })
+  );
+
+  return clips;
+}
+
+async function searchPexels(query: string, orientation: string, limitCount: number, page = 1): Promise<StockClip[]> {
   const apiKey = process.env.PEXELS_API_KEY?.trim();
   if (!apiKey) return [];
   const url = new URL('https://api.pexels.com/videos/search');
   url.searchParams.set('query', query);
+  url.searchParams.set('page', String(page));
   url.searchParams.set('per_page', String(Math.min(limitCount, 15)));
   if (orientation === 'portrait' || orientation === 'landscape' || orientation === 'square') {
     url.searchParams.set('orientation', orientation);
@@ -514,6 +823,7 @@ async function searchPexels(query: string, orientation: string, limitCount: numb
     clips.push({
       id: `px-${v.id}`,
       title: `${query} clip ${v.id}`,
+      mediaType: 'video',
       thumbnail: v.image || '',
       videoUrl: pick.link,
       proxyUrl: `/api/stock/proxy?url=${encodeURIComponent(pick.link)}`,
@@ -1130,6 +1440,16 @@ async function startServer(): Promise<void> {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '25mb' }));
 
+  // Ensure installed PWAs always fetch the latest service worker, manifest, and HTML shell
+  app.use((req, res, next) => {
+    if (req.path === '/sw.js' || req.path === '/manifest.webmanifest' || req.path === '/index.html') {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    }
+    next();
+  });
+
   const ffmpegReady = await checkFfmpeg();
 
   const upload = multer({
@@ -1165,22 +1485,27 @@ async function startServer(): Promise<void> {
     const q = String(req.query.q || '').trim().slice(0, 100);
     const orientation = String(req.query.orientation || 'all').toLowerCase();
     const source = String(req.query.source || 'auto').toLowerCase();
-    const perPage = Math.max(1, Math.min(20, Number(req.query.per_page) || 12));
+    const mediaType = String(req.query.media_type || 'all').toLowerCase();
+    const page = Math.max(1, Math.min(15, Number(req.query.page) || 1));
+    const perPage = Math.max(1, Math.min(24, Number(req.query.per_page) || 12));
 
     if (!q) {
       res.status(400).json({ error: 'Please enter a search keyword.' });
       return;
     }
 
+    const wantVideos = mediaType === 'all' || mediaType === 'video';
+    const wantImages = mediaType === 'all' || mediaType === 'image';
+    const spaceQuery = isSpaceOrScienceQuery(q);
+
     const warnings: string[] = [];
     const sourcesUsed: string[] = [];
     const allClips: StockClip[] = [];
-
     const tasks: Array<Promise<void>> = [];
 
-    if ((source === 'auto' || source === 'pexels') && process.env.PEXELS_API_KEY?.trim()) {
+    if (wantVideos && (source === 'auto' || source === 'pexels') && process.env.PEXELS_API_KEY?.trim()) {
       tasks.push(
-        searchPexels(q, orientation, perPage)
+        searchPexels(q, orientation, perPage, page)
           .then((list) => {
             if (list.length) sourcesUsed.push('Pexels');
             allClips.push(...list);
@@ -1191,39 +1516,109 @@ async function startServer(): Promise<void> {
       );
     }
 
-    if (source === 'auto' || source === 'wikimedia') {
+    if (wantImages && (source === 'auto' || source === 'openverse')) {
       tasks.push(
-        searchWikimedia(q, perPage)
+        searchOpenverseImages(q, orientation, Math.min(perPage, 14), page)
+          .then((list) => {
+            if (list.length) sourcesUsed.push('Openverse');
+            allClips.push(...list);
+          })
+          .catch(() => {
+            warnings.push('Openverse photo search temporarily unavailable.');
+          })
+      );
+    }
+
+    if (wantVideos && (source === 'auto' || source === 'wikimedia')) {
+      tasks.push(
+        searchWikimedia(q, Math.min(perPage, 8), page)
           .then((list) => {
             if (list.length) sourcesUsed.push('Wikimedia Commons');
             allClips.push(...list);
           })
           .catch(() => {
-            warnings.push('Wikimedia Commons could not be reached right now.');
+            warnings.push('Wikimedia Commons search is busy right now.');
           })
       );
     }
 
-    if (source === 'auto' || source === 'nasa') {
+    if (wantVideos && (source === 'auto' || source === 'archive')) {
       tasks.push(
-        searchNasa(q, Math.min(perPage, 6))
+        searchInternetArchiveVideos(q, Math.min(perPage, 4), page)
           .then((list) => {
-            if (list.length) sourcesUsed.push('NASA');
+            if (list.length) sourcesUsed.push('Internet Archive');
             allClips.push(...list);
           })
           .catch(() => {
-            warnings.push('NASA public library could not be reached right now.');
+            warnings.push('Internet Archive video search temporarily unavailable.');
+          })
+      );
+    }
+
+    if (source === 'nasa' || (source === 'auto' && spaceQuery)) {
+      if (wantVideos) {
+        tasks.push(
+          searchNasa(q, Math.min(perPage, 6), page)
+            .then((list) => {
+              if (list.length) sourcesUsed.push('NASA');
+              allClips.push(...list);
+            })
+            .catch(() => {
+              warnings.push('NASA video library could not be reached right now.');
+            })
+        );
+      }
+      if (wantImages) {
+        tasks.push(
+          searchNasaImages(q, Math.min(perPage, 6), page)
+            .then((list) => {
+              if (list.length && !sourcesUsed.includes('NASA')) sourcesUsed.push('NASA');
+              allClips.push(...list);
+            })
+            .catch(() => undefined)
+        );
+      }
+    }
+
+    if (wantImages && source === 'wikipedia') {
+      tasks.push(
+        searchWikipediaImages(q, Math.min(perPage, 10), page)
+          .then((list) => {
+            if (list.length) sourcesUsed.push('Wikipedia');
+            allClips.push(...list);
+          })
+          .catch(() => {
+            warnings.push('Wikipedia photo search temporarily unavailable.');
           })
       );
     }
 
     await Promise.all(tasks);
 
-    // Deduplicate and optionally prioritize orientation
-    const seen = new Set<string>();
+    // If auto mode found too few images, supplement with Wikipedia Commons page images
+    const imageCount = allClips.filter((c) => c.mediaType === 'image').length;
+    if (wantImages && source === 'auto' && imageCount < 6) {
+      try {
+        const wp = await searchWikipediaImages(q, Math.min(perPage, 10), page);
+        if (wp.length) {
+          sourcesUsed.push('Wikipedia');
+          allClips.push(...wp);
+        }
+      } catch {
+        // ignore backup failure
+      }
+    }
+
+    // Deduplicate by URL and normalized title
+    const seenUrls = new Set<string>();
+    const seenTitles = new Set<string>();
     let unique = allClips.filter((c) => {
-      if (seen.has(c.videoUrl)) return false;
-      seen.add(c.videoUrl);
+      const normUrl = c.videoUrl.split('?')[0].toLowerCase();
+      const normTitle = c.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      if (seenUrls.has(normUrl)) return false;
+      if (normTitle.length > 6 && seenTitles.has(`${c.mediaType}:${normTitle}`)) return false;
+      seenUrls.add(normUrl);
+      if (normTitle.length > 6) seenTitles.add(`${c.mediaType}:${normTitle}`);
       return true;
     });
 
@@ -1233,11 +1628,25 @@ async function startServer(): Promise<void> {
       unique = [...exact, ...rest];
     }
 
+    // When returning both types, interleave so videos and photos are balanced
+    if (mediaType === 'all') {
+      const vids = unique.filter((c) => c.mediaType === 'video');
+      const imgs = unique.filter((c) => c.mediaType === 'image');
+      const mixed: StockClip[] = [];
+      const maxLen = Math.max(vids.length, imgs.length);
+      for (let i = 0; i < maxLen; i++) {
+        if (i < imgs.length) mixed.push(imgs[i]);
+        if (i < vids.length) mixed.push(vids[i]);
+      }
+      unique = mixed;
+    }
+
     res.json({
       query: q,
+      page,
       clips: unique.slice(0, perPage),
-      sourcesUsed,
-      warnings,
+      sourcesUsed: Array.from(new Set(sourcesUsed)),
+      warnings: unique.length > 0 ? [] : warnings,
     });
   });
 
@@ -1472,7 +1881,8 @@ async function startServer(): Promise<void> {
       return;
     }
     const safeName = `${job.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'limko-video'}.mp4`;
-    streamFileWithRange(req, res, job.outputPath, safeName);
+    const isInline = req.query.inline === '1' || req.query.inline === 'true';
+    streamFileWithRange(req, res, job.outputPath, isInline ? undefined : safeName);
   });
 
   app.post('/api/export/:jobId/cancel', (req, res) => {
@@ -1495,6 +1905,7 @@ async function startServer(): Promise<void> {
   if (IS_PROD && fs.existsSync(DIST_DIR)) {
     app.use(express.static(DIST_DIR));
     app.get(/.*/, (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
       res.sendFile(path.join(DIST_DIR, 'index.html'));
     });
   } else {

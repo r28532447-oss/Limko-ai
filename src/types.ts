@@ -44,6 +44,7 @@ export interface CharacterAsset {
 export interface StockClip {
   id: string;
   title: string;
+  mediaType: 'video' | 'image';
   thumbnail: string;
   videoUrl: string;
   proxyUrl: string;
@@ -51,7 +52,7 @@ export interface StockClip {
   width: number;
   height: number;
   orientation: 'portrait' | 'landscape' | 'square';
-  source: 'Wikimedia Commons' | 'NASA' | 'Pexels';
+  source: 'Openverse' | 'Wikimedia Commons' | 'Wikipedia' | 'NASA' | 'Internet Archive' | 'Pexels';
   author: string;
   license: string;
   pageUrl: string;

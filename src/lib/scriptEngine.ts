@@ -178,6 +178,37 @@ const HI_TO_EN: Record<string, string> = {
   'yaatra': 'travel road',
   'safar': 'travel journey',
   'kahani': 'book storytelling',
+  'dosti': 'friends smiling outdoor',
+  'pyaar': 'couple sunset nature',
+  'himmat': 'mountain climber sunrise',
+  'jeet': 'celebration trophy sunlight',
+  'mehnat': 'working desk laptop',
+  'zindagi': 'walking nature sunlight',
+  'parivar': 'happy family park',
+  'bachpan': 'children playing garden',
+  'muskaan': 'happy smiling portrait',
+  'shanti': 'peaceful lake temple',
+  'desh': 'india monument flag',
+  'bazaar': 'colorful market street',
+  'gaana': 'music guitar acoustic',
+  'प्यार': 'warm sunset nature',
+  'मित्र': 'friends outdoor happy',
+  'माँ': 'mother child warm',
+  'पिता': 'father child walking',
+  'देश': 'india heritage monument',
+  'शांति': 'peaceful lake morning',
+  'हिम्मत': 'mountain peak climber',
+  'जीत': 'victory celebration sunrise',
+  'दिल': 'warm light heart',
+  'मुस्कान': 'happy smiling person',
+  'बचपन': 'children playing park',
+  'बाजार': 'colorful street market',
+  'हिमालय': 'himalaya snow mountains',
+  'गंगा': 'river ghat sunrise india',
+  'ताजमहल': 'taj mahal india',
+  'सोच': 'person looking window',
+  'विचार': 'notebook coffee writing',
+  'सीख': 'student reading library',
 };
 
 const TOPIC_BOOST: Array<[RegExp, string]> = [
@@ -204,21 +235,162 @@ const TOPIC_BOOST: Array<[RegExp, string]> = [
   [/\b(music|piano|guitar|concert|art|paint|dance|festival)\b/i, 'music concert'],
 ];
 
-const FALLBACK_QUERIES = [
-  'earth timelapse',
-  'clouds sky',
-  'ocean waves',
-  'mountain nature',
-  'forest sunlight',
-  'city skyline',
-  'stars night sky',
-  'river water',
+export const FALLBACK_QUERIES = [
+  'golden sunrise landscape',
+  'ocean waves coast',
+  'peaceful forest trail',
+  'mountain valley mist',
+  'city street twilight',
+  'coffee cup morning',
+  'open book wooden desk',
+  'night sky stars',
+  'flowing river rocks',
+  'blooming garden flowers',
+  'modern workspace laptop',
+  'raindrops window glass',
+  'clouds aerial sky',
+  'sunset beach horizon',
+  'winding highway travel',
+  'autumn trees park',
+  'library shelves books',
+  'yoga sunrise outdoor',
+  'fresh vegetables kitchen',
+  'india heritage architecture',
+  'warm lanterns evening',
+  'green tea plantation',
+  'runner morning park',
+  'campfire warm night',
+  'sailing boat lake',
+  'bicycle quiet road',
+  'waterfall green jungle',
+  'snowy mountain peak',
 ];
+
+function hashString(input: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h);
+}
 
 export function detectLanguage(text: string): 'hi' | 'en' {
   const devanagariMatches = text.match(/[\u0900-\u097F]/g);
   if (devanagariMatches && devanagariMatches.length >= 3) return 'hi';
   return 'en';
+}
+
+export type IdeaTone = 'motivational' | 'educational' | 'storytelling' | 'facts';
+
+export function buildScriptFromIdea(
+  rawIdea: string,
+  languageChoice: ScriptLanguage,
+  tone: IdeaTone,
+  sceneCount: 4 | 6 | 8
+): string {
+  const topic = rawIdea.trim().replace(/[.!?।]+$/, '');
+  if (!topic) return '';
+  const isHindi =
+    languageChoice === 'hi' ||
+    (languageChoice === 'auto' &&
+      (detectLanguage(topic) === 'hi' ||
+        /\b(kaise|kya|kyun|ke|ki|ka|aur|mein|fayde|kahani|safalta|subah|zindagi|sehat|padhai|tips|bare)\b/i.test(topic)));
+
+  const hiDecks: Record<IdeaTone, string[]> = {
+    motivational: [
+      `क्या आपने कभी सोचा है कि ${topic} आपकी ज़िंदगी कैसे बदल सकता है?`,
+      `हर बड़ी शुरुआत एक छोटे और सही कदम से होती है।`,
+      `जब आप रोज़ाना थोड़ा समय ${topic} को देते हैं, तो आत्मविश्वास अपने आप बढ़ता है।`,
+      `रास्ते में रुकावटें आएंगी, लेकिन लगातार मेहनत आपको आगे बढ़ाती रहती है।`,
+      `सफल लोग सही मौके का इंतज़ार नहीं करते, वे आज से ही अपनी आदतें बदलते हैं।`,
+      `शांत मन और स्पष्ट लक्ष्य के साथ हर मुश्किल आसान लगने लगती है।`,
+      `अपनी छोटी-छोटी जीत का जश्न मनाएं और रोज़ खुद को पहले से बेहतर बनाएं।`,
+      `आज ही ${topic} की पहली शुरुआत करें — आपका बेहतर कल यहीं से शुरू होता है।`,
+    ],
+    educational: [
+      `आज के इस वीडियो में हम आसान भाषा में समझेंगे — ${topic}।`,
+      `सबसे पहले जानते हैं कि ${topic} आज के समय में इतना ज़रूरी क्यों है।`,
+      `पहला मुख्य बिंदु: इसकी सही बुनियाद और शुरुआत को अच्छे से समझना ज़रूरी है।`,
+      `दूसरा मुख्य बिंदु: नियमित अभ्यास और सही योजना से बेहतर नतीजे मिलते हैं।`,
+      `तीसरा मुख्य बिंदु: आम गलतियों से बचें और हमेशा छोटे व्यावहारिक कदम उठाएं।`,
+      `आप इसे अपने रोज़मर्रा के काम, पढ़ाई और जीवन में आसानी से लागू कर सकते हैं।`,
+      `सही जानकारी और लगातार सीखने की आदत आपको दूसरों से हमेशा आगे रखती है।`,
+      `उम्मीद है आपको ${topic} पर यह जानकारी पसंद आई होगी — इसे अपने दोस्तों के साथ ज़रूर शेयर करें।`,
+    ],
+    storytelling: [
+      `सुबह की हल्की रोशनी के साथ शुरू होती है एक खास कहानी — ${topic}।`,
+      `शुरुआत में यह सफर बिल्कुल सामान्य लग रहा था, मानो कुछ नया होने वाला ही न हो।`,
+      `तभी एक छोटे से पल ने सब कुछ देखने का नज़रिया बदल दिया।`,
+      `सीखने, समझने और आगे बढ़ने की चाह ने मन में नई ऊर्जा भर दी।`,
+      `चुनौतियाँ भी आईं और कई बार रास्ता धुंधला लगा, लेकिन कदम नहीं रुके।`,
+      `धीरे-धीरे वही छोटे प्रयास एक खूबसूरत बदलाव में बदलने लगे।`,
+      `आज पीछे मुड़कर देखने पर हर अनुभव एक अनमोल सबक लगता है।`,
+      `याद रखिए, ${topic} से जुड़ी हर कहानी हमें एक नई उम्मीद और प्रेरणा देती है।`,
+    ],
+    facts: [
+      `${topic} के बारे में ये दिलचस्प बातें जानकर आप हैरान रह जाएंगे।`,
+      `पहला तथ्य: ज़्यादातर लोग इसकी असली अहमियत को नज़रअंदाज़ कर देते हैं।`,
+      `दूसरा तथ्य: छोटे बदलाव लंबे समय में बहुत बड़ा असर दिखाते हैं।`,
+      `तीसरा तथ्य: विज्ञान और अनुभव दोनों इसकी सकारात्मक भूमिका की पुष्टि करते हैं।`,
+      `चौथा तथ्य: सही समय और नियमितता से इसके फायदे कई गुना बढ़ जाते हैं।`,
+      `पाँचवाँ तथ्य: दुनिया भर के लोग हर दिन इसे नए तरीकों से अपना रहे हैं।`,
+      `सबसे खास बात यह है कि इसके लिए किसी बड़े खर्च नहीं, बस सही शुरुआत की ज़रूरत है।`,
+      `इनमें से कौन-सा तथ्य आपको सबसे ज़्यादा पसंद आया? नीचे कमेंट में ज़रूर बताएं।`,
+    ],
+  };
+
+  const enDecks: Record<IdeaTone, string[]> = {
+    motivational: [
+      `Have you ever wondered how ${topic} can quietly transform your entire day?`,
+      `Every meaningful journey begins with one focused, consistent step forward.`,
+      `When you give a few minutes each day to ${topic}, momentum builds naturally.`,
+      `Setbacks and distractions will appear, yet steady effort keeps you moving ahead.`,
+      `You do not need perfection to start — clarity and patience matter far more.`,
+      `A calm mind, clear goals, and simple daily habits turn ambition into results.`,
+      `Notice your small wins along the way and keep raising your standard gently.`,
+      `Take your first step toward ${topic} today, and watch how far consistency carries you.`,
+    ],
+    educational: [
+      `In this quick guide, let us break down ${topic} in clear, simple steps.`,
+      `First, consider why ${topic} matters so much in everyday life right now.`,
+      `Step one: focus on the core fundamentals before worrying about advanced details.`,
+      `Step two: apply what you learn with a simple routine you can actually maintain.`,
+      `Step three: avoid the most common mistake of rushing without reviewing progress.`,
+      `Small, practical adjustments often deliver the strongest results over time.`,
+      `Combine good curiosity with steady practice to build lasting confidence.`,
+      `Save this video for later and share it with someone exploring ${topic} today.`,
+    ],
+    storytelling: [
+      `Every great change begins quietly — just like the story of ${topic}.`,
+      `At sunrise, things looked completely ordinary, with no hint of what was ahead.`,
+      `Then one simple question sparked a fresh way of looking at the world.`,
+      `With curiosity and courage, a brand-new chapter began to unfold step by step.`,
+      `There were uncertain moments along the road, yet persistence lit the path.`,
+      `Over time, tiny daily choices combined into something truly remarkable.`,
+      `Looking back, every challenge became part of the wisdom gained on the journey.`,
+      `That is the lasting lesson behind ${topic} — stay curious and keep moving forward.`,
+    ],
+    facts: [
+      `Here are fascinating insights about ${topic} you might not know yet.`,
+      `First, most people underestimate how strongly ${topic} shapes everyday outcomes.`,
+      `Second, small consistent improvements compound far faster than rare big bursts.`,
+      `Third, observing nature, history, and science reveals surprising patterns behind it.`,
+      `Fourth, timing and environment play a huge role in making progress effortless.`,
+      `Fifth, people around the world are finding creative new ways to explore it daily.`,
+      `Best of all, getting started requires curiosity rather than expensive tools.`,
+      `Which insight about ${topic} surprised you the most? Follow for more quick videos.`,
+    ],
+  };
+
+  const deck = isHindi ? hiDecks[tone] : enDecks[tone];
+  if (sceneCount === 4) {
+    return [deck[0], deck[2], deck[5], deck[7]].join('\n');
+  }
+  if (sceneCount === 6) {
+    return [deck[0], deck[1], deck[2], deck[4], deck[6], deck[7]].join('\n');
+  }
+  return deck.join('\n');
 }
 
 function splitIntoSentences(raw: string): string[] {
@@ -349,13 +521,21 @@ export function generateScenesFromScript(
   pacing: PacingMode,
   settings: StudioSettings,
   voiceName?: string
-): { scenes: Scene[]; detectedLanguage: 'hi' | 'en'; fallbackQueries: Record<string, string> } {
+): {
+  scenes: Scene[];
+  detectedLanguage: 'hi' | 'en';
+  fallbackQueries: Record<string, string>;
+  extraQueries: Record<string, string[]>;
+  scriptSeed: number;
+} {
   const detectedLanguage: 'hi' | 'en' =
     languageChoice === 'auto' ? detectLanguage(rawScript) : languageChoice;
 
+  const scriptSeed = (hashString(rawScript.trim()) ^ Math.floor(Date.now() / 1000)) >>> 0;
+
   const rawSentences = splitIntoSentences(rawScript);
   if (rawSentences.length === 0) {
-    return { scenes: [], detectedLanguage, fallbackQueries: {} };
+    return { scenes: [], detectedLanguage, fallbackQueries: {}, extraQueries: {}, scriptSeed };
   }
 
   const maxWords = pacing === 'punchy' ? 14 : pacing === 'detailed' ? 30 : 22;
@@ -391,19 +571,39 @@ export function generateScenesFromScript(
   const finalChunks = grouped.slice(0, 24);
   const usedQueries = new Set<string>();
   const fallbackQueries: Record<string, string> = {};
+  const extraQueries: Record<string, string[]> = {};
+  const motions: Array<'zoom-in' | 'pan-right' | 'zoom-out' | 'pan-left'> = ['zoom-in', 'pan-right', 'zoom-out', 'pan-left'];
+  const transitions: Array<'fade' | 'slideleft' | 'wipeleft'> = ['fade', 'slideleft', 'wipeleft'];
+
+  const pickUnusedFallback = (seedOffset: number): string => {
+    for (let step = 0; step < FALLBACK_QUERIES.length; step++) {
+      const candidate = FALLBACK_QUERIES[(scriptSeed + seedOffset + step * 5) % FALLBACK_QUERIES.length];
+      if (!usedQueries.has(candidate.toLowerCase())) return candidate;
+    }
+    return FALLBACK_QUERIES[(scriptSeed + seedOffset) % FALLBACK_QUERIES.length];
+  };
 
   const scenes: Scene[] = finalChunks.map((chunk, idx) => {
-    const { primary, fallback, keywords } = extractSearchQuery(chunk, idx);
+    const { primary, fallback, keywords } = extractSearchQuery(chunk, (scriptSeed + idx) % FALLBACK_QUERIES.length);
     let query = primary;
     if (usedQueries.has(query.toLowerCase())) {
-      query = !usedQueries.has(fallback.toLowerCase())
-        ? fallback
-        : FALLBACK_QUERIES[(idx + usedQueries.size) % FALLBACK_QUERIES.length];
+      if (!usedQueries.has(fallback.toLowerCase())) {
+        query = fallback;
+      } else if (keywords.length >= 2) {
+        const alt = `${keywords[keywords.length - 1]} ${keywords[0]}`;
+        query = usedQueries.has(alt.toLowerCase()) ? pickUnusedFallback(idx * 3 + 1) : alt;
+      } else {
+        query = pickUnusedFallback(idx * 3 + 1);
+      }
     }
     usedQueries.add(query.toLowerCase());
 
     const id = uid('sc');
-    fallbackQueries[id] = fallback;
+    const fb1 = fallback !== query ? fallback : pickUnusedFallback(idx * 3 + 2);
+    const fb2 = keywords[0] && keywords[0] !== query ? keywords[0] : pickUnusedFallback(idx * 3 + 4);
+    const fb3 = pickUnusedFallback(idx * 3 + 7);
+    fallbackQueries[id] = fb1;
+    extraQueries[id] = Array.from(new Set([fb1, fb2, fb3].filter((q) => q && q.toLowerCase() !== query.toLowerCase())));
 
     return {
       id,
@@ -414,13 +614,13 @@ export function generateScenesFromScript(
       searchQuery: query,
       duration: estimateDurationSeconds(chunk, detectedLanguage, settings.defaultVoiceRate),
       mediaType: 'none',
-      motion: idx % 2 === 0 ? 'zoom-in' : 'pan-right',
-      transition: idx === 0 ? 'none' : 'fade',
+      motion: motions[(scriptSeed + idx) % motions.length],
+      transition: idx === 0 ? 'none' : transitions[(scriptSeed + idx) % transitions.length],
       voiceName: voiceName ?? settings.defaultVoiceName ?? '',
       voiceRate: settings.defaultVoiceRate ?? 1.0,
       voicePitch: settings.defaultVoicePitch ?? 1.0,
     };
   });
 
-  return { scenes, detectedLanguage, fallbackQueries };
+  return { scenes, detectedLanguage, fallbackQueries, extraQueries, scriptSeed };
 }

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'limko-ai-shell-v1';
+const CACHE_NAME = 'limko-ai-shell-v2';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -13,18 +13,42 @@ const APP_SHELL = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).catch(() => undefined)
+    caches
+      .open(CACHE_NAME)
+      .then((cache) =>
+        Promise.all(
+          APP_SHELL.map((asset) => {
+            const req =
+              asset === '/' || asset === '/index.html' || asset === '/manifest.webmanifest'
+                ? new Request(asset, { cache: 'reload' })
+                : asset;
+            return cache.add(req).catch(() => undefined);
+          })
+        )
+      )
+      .catch(() => undefined)
   );
   self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
-    )
+    (async () => {
+      const keys = await caches.keys();
+      await Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)));
+      await self.clients.claim();
+      const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const client of clients) {
+        client.postMessage({ type: 'LIMKO_SW_UPDATED', version: CACHE_NAME });
+      }
+    })()
   );
-  self.clients.claim();
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('fetch', (event) => {
@@ -33,12 +57,11 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
 
-  // Never cache API calls, uploads, or rendered video downloads
-  if (url.pathname.startsWith('/api/')) {
+  // Never cache the service worker itself, API calls, uploads, or rendered video downloads
+  if (url.pathname === '/sw.js' || url.pathname.startsWith('/api/')) {
     return;
   }
 
-  // Only handle same-origin GET requests and Google Fonts
   const isSameOrigin = url.origin === self.location.origin;
   const isFont =
     url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com';
@@ -61,32 +84,30 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first for navigation requests so updates arrive immediately
-  if (req.mode === 'navigate') {
+  // Always network-first (bypassing HTTP cache) for navigations and manifest so installed PWAs update immediately
+  if (req.mode === 'navigate' || url.pathname === '/manifest.webmanifest' || url.pathname === '/index.html') {
     event.respondWith(
-      fetch(req)
+      fetch(new Request(req, { cache: 'no-cache' }))
         .then((res) => {
           if (res.ok) {
             const copy = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put('/', copy));
+            const cacheKey = req.mode === 'navigate' ? '/' : req;
+            caches.open(CACHE_NAME).then((c) => c.put(cacheKey, copy));
           }
           return res;
         })
-        .catch(() => caches.match('/') || caches.match('/index.html'))
+        .catch(() => caches.match(req.mode === 'navigate' ? '/' : req).then((m) => m || caches.match('/index.html')))
     );
     return;
   }
 
-  // Cache-first for static built assets, icons, character images, and built-in music
+  // Cache-first for content-hashed Vite bundles, icons, and built-in music
   if (
     url.pathname.startsWith('/assets/') ||
-    url.pathname.startsWith('/src/assets/') ||
     url.pathname.startsWith('/music/') ||
     url.pathname.endsWith('.png') ||
-    url.pathname.endsWith('.jpg') ||
     url.pathname.endsWith('.svg') ||
-    url.pathname.endsWith('.ico') ||
-    url.pathname.endsWith('.webmanifest')
+    url.pathname.endsWith('.ico')
   ) {
     event.respondWith(
       caches.match(req).then((cached) => {

@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "LIMKO AI — Free Video Maker",
+  "name": "LIMKO AI — Text to Video",
   "short_name": "LIMKO AI",
-  "description": "Free video maker for Hindi and English scripts, voice narration, animated characters, subtitles, stock clips, and MP4 export.",
+  "description": "Direct free Text to Video maker. Paste Hindi or English text and automatically get a ready MP4 video with unique free visuals, subtitles, and background music.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
