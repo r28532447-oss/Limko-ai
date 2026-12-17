@@ -1,4 +1,5 @@
 export interface BrowserVoiceInfo {
+  id: string;
   name: string;
   voiceURI: string;
   lang: string;
@@ -35,17 +36,30 @@ function guessGender(name: string): 'Female' | 'Male' | 'Device' {
 export function getBrowserVoices(): BrowserVoiceInfo[] {
   if (!isSpeechSupported()) return [];
   const raw = window.speechSynthesis.getVoices();
-  const seen = new Set<string>();
+  const seenNameLang = new Set<string>();
+  const seenNameUri = new Set<string>();
+  const usedIds = new Map<string, number>();
   const list: BrowserVoiceInfo[] = [];
 
   for (const v of raw) {
-    const key = `${v.name}|${v.lang}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const langLower = (v.lang || '').toLowerCase();
-    const isHindi = langLower.startsWith('hi') || v.name.toLowerCase().includes('hindi') || v.name.includes('हिन्दी');
-    const isEnglish = langLower.startsWith('en');
+    const normName = (v.name || '').trim().toLowerCase();
+    const normLang = (v.lang || '').trim().replace(/_/g, '-').toLowerCase();
+    const normUri = (v.voiceURI || '').trim().toLowerCase();
+    const nameLangKey = `${normName}|${normLang}`;
+    const nameUriKey = `${normName}|${normUri}`;
+    if (seenNameLang.has(nameLangKey) || seenNameUri.has(nameUriKey)) continue;
+    seenNameLang.add(nameLangKey);
+    seenNameUri.add(nameUriKey);
+
+    const baseId = `${v.voiceURI || v.name || 'voice'}::${normLang}`;
+    const count = usedIds.get(baseId) ?? 0;
+    usedIds.set(baseId, count + 1);
+    const id = count === 0 ? baseId : `${baseId}#${count}`;
+
+    const isHindi = normLang.startsWith('hi') || normName.includes('hindi') || (v.name || '').includes('हिन्दी');
+    const isEnglish = normLang.startsWith('en');
     list.push({
+      id,
       name: v.name,
       voiceURI: v.voiceURI,
       lang: v.lang,

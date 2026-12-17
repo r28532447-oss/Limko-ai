@@ -1232,7 +1232,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
                     >
                       <option value="">Default / Auto</option>
                       {voices.map((v) => (
-                        <option key={v.voiceURI} value={v.name}>
+                        <option key={v.id} value={v.name}>
                           {v.name} ({v.lang})
                         </option>
                       ))}

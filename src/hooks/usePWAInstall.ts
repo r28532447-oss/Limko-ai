@@ -5,53 +5,102 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
+let sharedDeferredPrompt: BeforeInstallPromptEvent | null = null;
+let sharedIsInstalled = false;
+const listeners = new Set<() => void>();
+let initialized = false;
+
+function detectInstalled(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.matchMedia('(display-mode: standalone)').matches ||
+    (window.navigator as unknown as { standalone?: boolean }).standalone === true
+  );
+}
+
+function notifyAll() {
+  listeners.forEach((fn) => fn());
+}
+
+function initListeners() {
+  if (initialized || typeof window === 'undefined') return;
+  initialized = true;
+  sharedIsInstalled = detectInstalled();
+
+  window.addEventListener('beforeinstallprompt', (e: Event) => {
+    e.preventDefault();
+    sharedDeferredPrompt = e as BeforeInstallPromptEvent;
+    notifyAll();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    sharedIsInstalled = true;
+    sharedDeferredPrompt = null;
+    notifyAll();
+  });
+
+  const mq = window.matchMedia('(display-mode: standalone)');
+  const onDisplayChange = () => {
+    sharedIsInstalled = detectInstalled();
+    notifyAll();
+  };
+  mq.addEventListener?.('change', onDisplayChange);
+}
+
+if (typeof window !== 'undefined') {
+  initListeners();
+}
+
 export function usePWAInstall() {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [isInstalled, setIsInstalled] = useState(false);
-  const [isIOS, setIsIOS] = useState(false);
+  const [, setTick] = useState(0);
+  const [platform, setPlatform] = useState({ isIOS: false, isAndroid: false, isInIframe: false });
 
   useEffect(() => {
-    const standalone =
-      window.matchMedia('(display-mode: standalone)').matches ||
-      (window.navigator as unknown as { standalone?: boolean }).standalone === true;
-    setIsInstalled(standalone);
-
+    initListeners();
     const ua = window.navigator.userAgent.toLowerCase();
-    setIsIOS(/iphone|ipad|ipod/.test(ua));
+    let inIframe = false;
+    try {
+      inIframe = window.self !== window.top;
+    } catch {
+      inIframe = true;
+    }
+    setPlatform({
+      isIOS: /iphone|ipad|ipod/.test(ua),
+      isAndroid: /android/.test(ua),
+      isInIframe: inIframe,
+    });
 
-    const onBeforeInstall = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
-    };
-    const onInstalled = () => {
-      setIsInstalled(true);
-      setDeferredPrompt(null);
-    };
-
-    window.addEventListener('beforeinstallprompt', onBeforeInstall);
-    window.addEventListener('appinstalled', onInstalled);
+    const onUpdate = () => setTick((t) => t + 1);
+    listeners.add(onUpdate);
+    onUpdate();
     return () => {
-      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
-      window.removeEventListener('appinstalled', onInstalled);
+      listeners.delete(onUpdate);
     };
   }, []);
 
-  const install = async () => {
-    if (!deferredPrompt) return false;
-    await deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    if (outcome === 'accepted') {
-      setIsInstalled(true);
-      setDeferredPrompt(null);
-      return true;
+  const install = async (): Promise<'accepted' | 'dismissed' | 'unavailable'> => {
+    if (!sharedDeferredPrompt) return 'unavailable';
+    try {
+      await sharedDeferredPrompt.prompt();
+      const { outcome } = await sharedDeferredPrompt.userChoice;
+      if (outcome === 'accepted') {
+        sharedIsInstalled = true;
+        sharedDeferredPrompt = null;
+        notifyAll();
+        return 'accepted';
+      }
+      return 'dismissed';
+    } catch {
+      return 'unavailable';
     }
-    return false;
   };
 
   return {
-    isInstallable: Boolean(deferredPrompt),
-    isInstalled,
-    isIOS,
+    isInstallable: Boolean(sharedDeferredPrompt),
+    isInstalled: sharedIsInstalled,
+    isIOS: platform.isIOS,
+    isAndroid: platform.isAndroid,
+    isInIframe: platform.isInIframe,
     install,
   };
 }

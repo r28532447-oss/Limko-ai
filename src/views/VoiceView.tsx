@@ -293,7 +293,7 @@ export const VoiceView: React.FC<VoiceViewProps> = ({
                 >
                   <option value="">Auto-select best device voice</option>
                   {filteredVoices.map((v) => (
-                    <option key={v.voiceURI} value={v.name}>
+                    <option key={v.id} value={v.name}>
                       {v.name} · {v.lang} · {v.genderHint}
                     </option>
                   ))}

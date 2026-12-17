@@ -380,7 +380,7 @@ export const ScriptToVideoView: React.FC<ScriptToVideoViewProps> = ({
               >
                 <option value="">Auto-select device voice</option>
                 {voiceOptions.map((v) => (
-                  <option key={v.voiceURI} value={v.name}>
+                  <option key={v.id} value={v.name}>
                     {v.name} ({v.lang})
                   </option>
                 ))}

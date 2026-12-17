@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Download,
   Film,
+  Home,
   Info,
   Loader2,
   X,
@@ -20,6 +21,7 @@ interface ExportModalProps {
   onChangeQuality: (q: VideoQuality) => void;
   onStartExport: (engine: 'server' | 'browser') => void;
   onCancelExport: () => void;
+  onGoHome: () => void;
   onClose: () => void;
 }
 
@@ -32,6 +34,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   onChangeQuality,
   onStartExport,
   onCancelExport,
+  onGoHome,
   onClose,
 }) => {
   const initialEngine: 'server' | 'browser' =
@@ -212,22 +215,32 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               {formatDurationShort(exportState.duration ?? totalDur)}
             </p>
 
-            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#1E2538]">
               <button
                 type="button"
-                onClick={() => onStartExport(engine)}
-                className="rounded-lg border border-[#2A334D] bg-[#161B29] px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-[#1E2538] cursor-pointer"
+                onClick={onGoHome}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#2A334D] bg-[#161B29] px-3.5 py-2 text-xs font-medium text-slate-100 hover:bg-[#1E2538] whitespace-nowrap shrink-0 cursor-pointer"
               >
-                Render Again
+                <Home className="w-3.5 h-3.5" />
+                Back to Home
               </button>
-              <a
-                href={exportState.downloadUrl}
-                download={exportState.downloadFilename || 'limko-video.mp4'}
-                className="inline-flex min-h-[40px] items-center gap-2 rounded-lg limko-gradient px-5 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0"
-              >
-                <Download className="w-4 h-4" />
-                Download {exportState.downloadFilename?.endsWith('.webm') ? 'Video' : 'MP4'}
-              </a>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onStartExport(engine)}
+                  className="min-h-[40px] rounded-lg border border-[#2A334D] bg-[#161B29] px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-[#1E2538] whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Render Again
+                </button>
+                <a
+                  href={exportState.downloadUrl}
+                  download={exportState.downloadFilename || 'limko-video.mp4'}
+                  className="inline-flex min-h-[40px] items-center gap-2 rounded-lg limko-gradient px-4 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+                >
+                  <Download className="w-4 h-4" />
+                  Download {exportState.downloadFilename?.endsWith('.webm') ? 'Video' : 'MP4'}
+                </a>
+              </div>
             </div>
           </div>
         )}

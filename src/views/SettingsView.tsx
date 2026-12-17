@@ -138,7 +138,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           >
             <option value="">Auto-select best voice for script language</option>
             {voices.map((v) => (
-              <option key={v.voiceURI} value={v.name}>
+              <option key={v.id} value={v.name}>
                 {v.name} · {v.lang}
               </option>
             ))}

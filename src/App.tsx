@@ -3,10 +3,10 @@ import {
   FileText,
   Film,
   FolderOpen,
+  Home,
   ImagePlay,
   Menu,
   Mic,
-  Plus,
   Settings,
   Users,
   Video,
@@ -58,7 +58,7 @@ import { ProjectsView } from './views/ProjectsView';
 import { SettingsView } from './views/SettingsView';
 
 const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-  { id: 'home', label: 'Create New Video', icon: Plus },
+  { id: 'home', label: 'Create New Video', icon: Home },
   { id: 'script', label: 'Script to Video', icon: FileText },
   { id: 'ai-video', label: 'AI Video Generator', icon: ImagePlay },
   { id: 'stock', label: 'Stock Videos', icon: Film },
@@ -190,6 +190,7 @@ export default function App() {
     }
     setSection(next);
     setMobileMenuOpen(false);
+    window.scrollTo(0, 0);
   };
 
   const ensureActiveProject = (): Project => {
@@ -556,24 +557,43 @@ export default function App() {
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Compact Top Bar (<= 56px, single row) */}
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-[#1C2233] bg-[#090B11]/95 px-4 sm:px-6 backdrop-blur">
-          <div className="flex min-w-0 items-center gap-3">
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 sm:gap-4 border-b border-[#1C2233] bg-[#090B11]/95 px-3 sm:px-6 backdrop-blur">
+          <div className="flex min-w-0 items-center gap-1.5 sm:gap-2.5">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="rounded-lg p-2 text-slate-300 hover:bg-[#161B29] lg:hidden cursor-pointer"
+              className="rounded-lg p-2 text-slate-300 hover:bg-[#161B29] lg:hidden shrink-0 cursor-pointer"
               aria-label="Open navigation menu"
             >
               <Menu className="w-5 h-5" />
             </button>
+            {section !== 'home' && (
+              <button
+                type="button"
+                onClick={() => navigate('home')}
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[#242C42] bg-[#131826] px-2 sm:px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-[#1B2235] whitespace-nowrap shrink-0 cursor-pointer"
+                aria-label="Back to Home screen"
+                title="Back to Home"
+              >
+                <Home className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">Home</span>
+              </button>
+            )}
             <div className="flex min-w-0 items-center gap-2 text-sm">
-              <span className="hidden sm:inline text-slate-500 whitespace-nowrap shrink-0">LIMKO AI</span>
-              <span className="hidden sm:inline text-slate-600">/</span>
-              <span className="truncate font-medium text-slate-100">{currentNavLabel}</span>
+              <button
+                type="button"
+                onClick={() => navigate('home')}
+                className="hidden md:inline text-slate-500 hover:text-slate-200 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                LIMKO AI
+              </button>
+              <span className="hidden md:inline text-slate-600">/</span>
+              <span className="truncate text-xs sm:text-sm font-medium text-slate-100">{currentNavLabel}</span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <PWAInstallButton variant="header" />
             {section === 'editor' && activeProject ? (
               <button
                 type="button"
@@ -581,19 +601,21 @@ export default function App() {
                   setExportState(INITIAL_EXPORT_STATE);
                   setExportOpen(true);
                 }}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg limko-gradient px-3.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg limko-gradient px-3 sm:px-3.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <Download className="w-3.5 h-3.5" />
-                Export MP4
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span className="sm:hidden">Export</span>
+                <span className="hidden sm:inline">Export MP4</span>
               </button>
             ) : (
               <button
                 type="button"
                 onClick={() => navigate('script')}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg limko-gradient px-3.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg limko-gradient px-3 sm:px-3.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <FileText className="w-3.5 h-3.5" />
-                New from Script
+                <FileText className="w-3.5 h-3.5 shrink-0" />
+                <span className="sm:hidden">New Video</span>
+                <span className="hidden sm:inline">New from Script</span>
               </button>
             )}
           </div>
@@ -735,6 +757,11 @@ export default function App() {
           }
           onStartExport={(engine) => void handleStartExport(engine)}
           onCancelExport={handleCancelExport}
+          onGoHome={() => {
+            setExportOpen(false);
+            setExportState(INITIAL_EXPORT_STATE);
+            navigate('home');
+          }}
           onClose={() => setExportOpen(false)}
         />
       )}
