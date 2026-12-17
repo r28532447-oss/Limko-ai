@@ -369,108 +369,86 @@ export default function App() {
       setActiveStep(1);
       setStageText(`Matching precise script keywords for ${scenes.length} ${scenes.length === 1 ? 'scene' : 'scenes'}...`);
 
+      setProgress(14);
+      setActiveStep(1);
+      setStageText('Matching script visual scenes...');
+
       const orientation = aspectToOrientation(aspectRatio);
       const globalUsed = new Set<string>(loadUsedMediaUrls().map(getMediaIdentity).filter(Boolean));
       const currentUsed = new Set<string>();
       const newlyPickedIds: string[] = [];
       const basePage = 1 + (scriptSeed % 3);
 
-      const pickCandidate = (
-        clips: StockClip[],
-        preferType: 'video' | 'image',
-        seed: number,
-        allowGlobalReuse: boolean
-      ): StockClip | undefined => {
-        const shuffled = seededShuffle(clips, seed);
-        const ordered = [
-          ...shuffled.filter((c) => c.orientation === orientation),
-          ...shuffled.filter((c) => c.orientation !== orientation),
-        ];
-        const isAvailable = (c: StockClip) => {
-          const id = getMediaIdentity(c.videoUrl);
-          if (!id || currentUsed.has(id)) return false;
-          if (!allowGlobalReuse && globalUsed.has(id)) return false;
-          return true;
-        };
-        return ordered.find((c) => c.mediaType === preferType && isAvailable(c)) || ordered.find(isAvailable);
-      };
+      await Promise.all(
+        scenes.map(async (sc, i) => {
+          if (signal.aborted) return;
+          const preferType: 'video' | 'image' = i % 2 === 0 ? 'image' : 'video';
+          const seed = (scriptSeed + i * 97) >>> 0;
+          const sceneExtra = extraQueries[sc.id] ?? [];
+          const emergencyFallback = FALLBACK_QUERIES[(scriptSeed + i * 11 + 5) % FALLBACK_QUERIES.length];
+          const queryQueue = Array.from(new Set([sc.searchQuery, ...sceneExtra, emergencyFallback].filter(Boolean))).slice(0, 3);
 
-      for (let i = 0; i < scenes.length; i++) {
-        if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
-        const sc: Scene = scenes[i];
-        const preferType: 'video' | 'image' = i % 2 === 0 ? 'image' : 'video';
+          let match: StockClip | undefined;
+          let fallbackPool: StockClip[] = [];
 
-        setProgress(14 + Math.round((i / scenes.length) * 32));
-        setStageText(`Finding exact script visual ${i + 1} of ${scenes.length} (“${sc.searchQuery}”)...`);
-
-        const seed = (scriptSeed + i * 97) >>> 0;
-        const sceneExtra = extraQueries[sc.id] ?? [];
-        const emergencyFallback = FALLBACK_QUERIES[(scriptSeed + i * 11 + 5) % FALLBACK_QUERIES.length];
-        const queryQueue = Array.from(new Set([sc.searchQuery, ...sceneExtra, emergencyFallback].filter(Boolean))).slice(0, 4);
-
-        let match: StockClip | undefined;
-        let fallbackPool: StockClip[] = [];
-
-        for (let qIdx = 0; qIdx < queryQueue.length; qIdx++) {
-          if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
-          const q = queryQueue[qIdx];
-          const page = qIdx === 0 ? basePage : 1 + ((scriptSeed + i + qIdx) % 4);
-          let res = await searchFreeStockVideos({
-            query: q,
-            orientation,
-            source: 'auto',
-            mediaType: 'all',
-            page,
-            perPage: 16,
-            serverAvailable: caps.available,
-          });
-
-          if (res.clips.length === 0 && page > 1) {
-            res = await searchFreeStockVideos({
-              query: q,
-              orientation,
-              source: 'auto',
-              mediaType: 'all',
-              page: 1,
-              perPage: 16,
-              serverAvailable: caps.available,
-            });
+          for (let qIdx = 0; qIdx < queryQueue.length; qIdx++) {
+            if (signal.aborted) return;
+            const q = queryQueue[qIdx];
+            const page = qIdx === 0 ? basePage : 1;
+            try {
+              const res = await searchFreeStockVideos({
+                query: q,
+                orientation,
+                source: 'auto',
+                mediaType: 'all',
+                page,
+                perPage: 12,
+                serverAvailable: caps.available,
+              });
+              if (res.clips.length > 0) {
+                fallbackPool = [...fallbackPool, ...res.clips];
+                const shuffled = seededShuffle(res.clips, seed + qIdx * 19);
+                const isAvailable = (c: StockClip) => {
+                  const id = getMediaIdentity(c.videoUrl);
+                  if (!id || currentUsed.has(id)) return false;
+                  return true;
+                };
+                match = shuffled.find((c) => c.mediaType === preferType && isAvailable(c)) || shuffled.find(isAvailable);
+                if (match) break;
+              }
+            } catch {
+              // skip timeout
+            }
           }
 
-          if (res.clips.length > 0) {
-            fallbackPool = [...fallbackPool, ...res.clips];
-            match = pickCandidate(res.clips, preferType, seed + qIdx * 31, false);
-            if (match) break;
+          if (!match && fallbackPool.length > 0) {
+            match = fallbackPool[0];
           }
-        }
 
-        if (!match && fallbackPool.length > 0) {
-          match = pickCandidate(fallbackPool, preferType, seed + 53, true);
-        }
-
-        if (match) {
-          const ident = getMediaIdentity(match.videoUrl);
-          if (ident) {
-            currentUsed.add(ident);
-            globalUsed.add(ident);
-            newlyPickedIds.push(ident);
+          if (match) {
+            const ident = getMediaIdentity(match.videoUrl);
+            if (ident) {
+              currentUsed.add(ident);
+              globalUsed.add(ident);
+              newlyPickedIds.push(ident);
+            }
+            const resolvedUrl = caps.available ? match.proxyUrl : match.videoUrl;
+            sc.mediaType = match.mediaType;
+            sc.mediaUrl = resolvedUrl;
+            sc.mediaThumb = match.thumbnail || resolvedUrl;
+            sc.mediaTitle = match.title;
+            sc.mediaSource = match.source;
+            sc.mediaAttribution = `${match.author} · ${match.license}`;
+            if (match.mediaType === 'video') {
+              sc.motion = 'none';
+            }
+            setFetchedThumbs((prev) => [
+              ...prev,
+              { id: sc.id, src: sc.mediaThumb || resolvedUrl, mediaType: match.mediaType },
+            ]);
           }
-          const resolvedUrl = caps.available ? match.proxyUrl : match.videoUrl;
-          sc.mediaType = match.mediaType;
-          sc.mediaUrl = resolvedUrl;
-          sc.mediaThumb = match.thumbnail || resolvedUrl;
-          sc.mediaTitle = match.title;
-          sc.mediaSource = match.source;
-          sc.mediaAttribution = `${match.author} · ${match.license}`;
-          if (match.mediaType === 'video') {
-            sc.motion = 'none';
-          }
-          setFetchedThumbs((prev) => [
-            ...prev,
-            { id: sc.id, src: sc.mediaThumb || resolvedUrl, mediaType: match.mediaType },
-          ]);
-        }
-      }
+        })
+      );
 
       if (newlyPickedIds.length > 0) {
         recordUsedMediaUrls(newlyPickedIds);
