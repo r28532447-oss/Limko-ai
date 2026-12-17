@@ -1014,23 +1014,11 @@ export default function App() {
               </button>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#1D2436] pt-3 text-xs text-slate-400">
+            <div className="border-t border-[#1D2436] pt-3 text-center text-xs text-slate-400">
               <span>
                 {result.sceneCount} script scenes
-                {result.hasVoiceover ? ' · Recorded voiceover embedded in MP4.' : ' · Subtitles & music saved in MP4.'}
+                {result.hasVoiceover ? ' · Recorded voiceover embedded in MP4.' : ' · Subtitles & background music built in.'}
               </span>
-              <button
-                type="button"
-                onClick={handleToggleReadAloud}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition cursor-pointer ${
-                  readingAloud
-                    ? 'border-violet-400 bg-violet-600 text-white'
-                    : 'border-[#262F47] bg-[#151A28] text-slate-200 hover:border-violet-500/50'
-                }`}
-              >
-                {readingAloud ? <Square className="w-3 h-3" /> : <Volume2 className="w-3.5 h-3.5" />}
-                {readingAloud ? 'Stop voice' : 'Play voice preview'}
-              </button>
             </div>
           </div>
         )}
