@@ -1,6 +1,6 @@
 {
-  "name": "",
-  "description": "",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "name": "LIMKO AI",
+  "description": "Free video maker for Hindi and English scripts, voice narration, animated 2D characters, subtitles, stock clips, and MP4 export.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": []
 }
