@@ -2048,6 +2048,32 @@ async function startServer(): Promise<void> {
     }
   });
 
+  app.get('/api/tts', async (req, res) => {
+    const text = String(req.query.text || '').trim().slice(0, 500);
+    const lang = String(req.query.lang || 'hi').trim() === 'en' ? 'en' : 'hi';
+    if (!text) {
+      res.status(400).json({ error: 'Text required.' });
+      return;
+    }
+    try {
+      const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(text)}&tl=${lang}&client=tw-ob`;
+      const tRes = await fetch(ttsUrl, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!tRes.ok) {
+        res.status(502).json({ error: 'TTS upstream failed.' });
+        return;
+      }
+      const buf = await tRes.arrayBuffer();
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.send(Buffer.from(buf));
+    } catch {
+      res.status(500).json({ error: 'TTS generation failed.' });
+    }
+  });
+
   app.post('/api/export', (req, res) => {
     if (!ffmpegReady) {
       res.status(503).json({ error: 'Server FFmpeg is unavailable. Use local browser export instead.' });

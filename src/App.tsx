@@ -359,10 +359,16 @@ export default function App() {
         throw new Error('Could not split your text into scenes. Add a full stop (.) or line break and try again.');
       }
 
-      // If user recorded or uploaded voice audio, attach it to scene 0 (or distribute across scenes)
+      // If user recorded or uploaded voice audio, attach it; otherwise automatically generate AI TTS voiceover for each scene
       if (recordedAudioUrl) {
         scenes[0].audioUrl = recordedAudioUrl;
         scenes[0].audioLabel = recordedAudioLabel || 'Voiceover';
+      } else {
+        for (const sc of scenes) {
+          const ttsText = sc.subtitleText || submitted;
+          sc.audioUrl = `/api/tts?text=${encodeURIComponent(ttsText)}&lang=${detectedLanguage}`;
+          sc.audioLabel = 'AI Narration';
+        }
       }
 
       setProgress(12);
