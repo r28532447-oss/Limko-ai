@@ -44,11 +44,11 @@ export function totalProjectDuration(project: Project): number {
 
 export const DEFAULT_SUBTITLES: SubtitleStyle = {
   enabled: true,
-  fontSize: 32,
-  textColor: '#FFFFFF',
+  fontSize: 38,
+  textColor: '#FDE047',
   bgColor: '#090B11',
-  bgOpacity: 0.72,
-  position: 'bottom',
+  bgOpacity: 0.8,
+  position: 'center',
   bold: true,
 };
 

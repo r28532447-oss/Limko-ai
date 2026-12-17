@@ -644,7 +644,7 @@ export default function App() {
                   placeholder={`Yahan apna text likhein ya paste karein...\n\nHar sentence ya scene ke hisab se exact background visuals automatically match honge.`}
                   className="w-full resize-y rounded-xl border border-[#252E46] bg-[#0B0E17] p-4 text-[15px] leading-relaxed text-slate-100 placeholder:text-slate-500 focus:border-violet-500"
                 />
-                <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500">
+                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
                   <span>Script box automatically clears after video is created.</span>
                   {text.length > 0 && (
                     <button
@@ -659,6 +659,39 @@ export default function App() {
                       Clear
                     </button>
                   )}
+                </div>
+              </div>
+
+              {/* Emotional story presets matching user attachment */}
+              <div className="space-y-1.5">
+                <span className="block text-[11px] font-medium text-slate-400">Emotional story templates (Fliki style):</span>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    {
+                      label: '👨‍👦 Papa & Beta Story',
+                      text: 'छोटे से बच्चे ने अपने पापा से पूछा। पापा आप मेरे लिए क्या कर सकते हो? पापा मुस्कुराए और बोले। बेटा, मैं अपनी खुशियाँ छोड़ सकता हूँ, लेकिन तुम्हारी मुस्कान नहीं। बच्चे ने पापा को गले लगा लिया। क्योंकि पापा का प्यार शब्दों में नहीं, उनके त्याग में होता है।',
+                    },
+                    {
+                      label: '❤️ Maa ka Pyar',
+                      text: 'माँ की ममता का कोई मोल नहीं होता। रातभर जागकर उसने हमें पाला है। जब दुनिया साथ छोड़ देती है, तब एक माँ का आँचल ही हमारा सबसे बड़ा सहारा बनता है।',
+                    },
+                    {
+                      label: '🌟 Zindagi ki Sikh',
+                      text: 'फैलती हुई धूप और ठंडी हवा हमें सिखाती है कि हर सुबह एक नई शुरुआत है। मुश्किलें चाहे जितनी बड़ी हों, लगातार कोशिश करने वाले की कभी हार नहीं होती।',
+                    },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        setText(preset.text);
+                        setError('');
+                      }}
+                      className="rounded-lg border border-[#262F47] bg-[#161C2C] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-violet-500/60 hover:text-white transition cursor-pointer"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
                 </div>
               </div>
 
