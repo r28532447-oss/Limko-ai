@@ -33,20 +33,37 @@ export function getMediaIdentity(url?: string): string {
   return raw.split('?')[0].split('#')[0].toLowerCase();
 }
 
+function scoreDirectTitle(title: string, tags: string[], query: string): number {
+  const qTokens = query.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter((w) => w.length >= 2);
+  const tLow = title.toLowerCase();
+  const tagText = tags.join(' ').toLowerCase();
+  let score = 0;
+  if (qTokens.length >= 2 && tLow.includes(qTokens.join(' '))) score += 100;
+  let matched = 0;
+  qTokens.forEach((tok, idx) => {
+    const stem = tok.length > 4 && tok.endsWith('s') ? tok.slice(0, -1) : tok;
+    const re = new RegExp(`\\b${stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i');
+    if (re.test(tLow)) {
+      score += idx === 0 ? 65 : 50;
+      matched++;
+    } else if (re.test(tagText)) {
+      score += idx === 0 ? 35 : 25;
+      matched++;
+    }
+  });
+  if (qTokens.length > 0 && matched === qTokens.length) score += 50;
+  return score;
+}
+
 // Direct browser-only fallback when hosted on a free static host without /api backend
-async function searchOpenverseDirect(query: string, orientation: string, limitCount: number, page: number): Promise<StockClip[]> {
+async function searchOpenverseDirect(query: string, _orientation: string, limitCount: number, page: number): Promise<StockClip[]> {
   const url = new URL('https://api.openverse.org/v1/images/');
   url.searchParams.set('q', query);
   url.searchParams.set('page', String(page));
-  url.searchParams.set('page_size', String(Math.min(limitCount + 4, 20)));
+  url.searchParams.set('page_size', '20');
   url.searchParams.set('mature', 'false');
   url.searchParams.set('category', 'photograph');
-  url.searchParams.set('extension', 'jpg');
-  url.searchParams.set('size', 'medium,large');
   url.searchParams.set('license_type', 'modification');
-  if (orientation === 'landscape') url.searchParams.set('aspect_ratio', 'wide');
-  else if (orientation === 'portrait') url.searchParams.set('aspect_ratio', 'tall');
-  else if (orientation === 'square') url.searchParams.set('aspect_ratio', 'square');
 
   const res = await fetch(url, { signal: AbortSignal.timeout(9000) });
   if (!res.ok) throw new Error(`Openverse HTTP ${res.status}`);
@@ -61,6 +78,7 @@ async function searchOpenverseDirect(query: string, orientation: string, limitCo
       license?: string;
       width?: number;
       height?: number;
+      tags?: Array<{ name?: string }>;
     }>;
   };
   const clips: StockClip[] = [];
@@ -70,10 +88,13 @@ async function searchOpenverseDirect(query: string, orientation: string, limitCo
     const src = `${thumb}${thumb.includes('?') ? '&' : '?'}full_size=true`;
     const w = r.width || 1024;
     const h = r.height || 683;
+    const cleanTitle = stripHtml(r.title || '').slice(0, 90);
+    const tags = (r.tags ?? []).map((t) => (t.name || '').toLowerCase()).filter(Boolean);
+    const relevance = scoreDirectTitle(cleanTitle, tags, query);
     const lic = (r.license || 'cc').toUpperCase();
     clips.push({
       id: `ov-${r.id}`,
-      title: stripHtml(r.title || query).slice(0, 90) || query,
+      title: cleanTitle || query,
       mediaType: 'image',
       thumbnail: thumb,
       videoUrl: src,
@@ -86,10 +107,11 @@ async function searchOpenverseDirect(query: string, orientation: string, limitCo
       author: stripHtml(r.creator || 'Openverse Creator').slice(0, 60),
       license: lic.startsWith('CC') || lic === 'PDM' ? lic : `CC ${lic}`,
       pageUrl: r.foreign_landing_url || `https://openverse.org/image/${r.id}`,
+      relevance,
     });
-    if (clips.length >= limitCount) break;
   }
-  return clips;
+  clips.sort((a, b) => (b.relevance ?? 0) - (a.relevance ?? 0));
+  return clips.slice(0, limitCount);
 }
 
 async function searchWikimediaDirect(query: string, limitCount: number, page: number): Promise<StockClip[]> {
@@ -244,4 +266,38 @@ export function aspectToOrientation(ratio: '9:16' | '16:9' | '1:1'): 'portrait' 
   if (ratio === '9:16') return 'portrait';
   if (ratio === '1:1') return 'square';
   return 'landscape';
+}
+
+export async function translateForVisualSearch(
+  texts: string[],
+  serverAvailable: boolean,
+  signal?: AbortSignal
+): Promise<string[] | undefined> {
+  if (!serverAvailable || texts.length === 0) return undefined;
+  const ctrl = new AbortController();
+  const timer = window.setTimeout(() => ctrl.abort(), 6500);
+  const onOuterAbort = () => ctrl.abort();
+  if (signal) {
+    if (signal.aborted) {
+      window.clearTimeout(timer);
+      return undefined;
+    }
+    signal.addEventListener('abort', onOuterAbort, { once: true });
+  }
+  try {
+    const res = await fetch('/api/translate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ texts: texts.slice(0, 16) }),
+      signal: ctrl.signal,
+    });
+    if (!res.ok) return undefined;
+    const data = (await res.json()) as { translations?: string[] };
+    return Array.isArray(data.translations) ? data.translations : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    window.clearTimeout(timer);
+    signal?.removeEventListener('abort', onOuterAbort);
+  }
 }

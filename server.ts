@@ -319,6 +319,13 @@ interface StockClip {
   author: string;
   license: string;
   pageUrl: string;
+  relevance?: number;
+}
+
+interface RankedClip extends StockClip {
+  _tags?: string[];
+  _subSource?: string;
+  _rawTitle?: string;
 }
 
 const DIRECT_IMAGE_HOSTS = new Set([
@@ -328,8 +335,161 @@ const DIRECT_IMAGE_HOSTS = new Set([
   'images.pexels.com',
 ]);
 
+// Only trigger NASA imagery for genuinely outer-space / astronomy subjects (never sunrise, ocean, earth, sky, etc.)
 function isSpaceOrScienceQuery(query: string): boolean {
-  return /\b(space|earth|planet|globe|nasa|rocket|launch|astronaut|orbit|satellite|station|cosmos|universe|galaxy|nebula|mars|moon|lunar|solar|sun|sunrise|star|stars|eclipse|comet|asteroid|sky|cloud|clouds|atmosphere|weather|storm|hurricane|volcano|science|laboratory|research|ocean|glacier|climate|airplane|flight|aviation)\b/i.test(query);
+  return /\b(outer space|astronaut|astronauts|spaceship|spacecraft|space station|nasa|rocket launch|galaxy|galaxies|nebula|cosmos|black hole|milky way|solar system|exoplanet|asteroid|comet|lunar|moon landing|mars rover|jupiter|saturn|supernova|satellite orbit|universe|eclipse)\b/i.test(query);
+}
+
+const QUERY_STOP = new Set([
+  'the', 'and', 'for', 'with', 'from', 'into', 'onto', 'of', 'in', 'on', 'at', 'to', 'by', 'a', 'an', 'or', 'as', 'is', 'are',
+]);
+
+const JUNK_MEDIA_RE = /\b(logo|icon|favicon|diagram|flowchart|chart|graph|map of|flag of|coat of arms|emblem|seal of|screenshot|screen shot|book cover|album cover|movie poster|poster|flyer|brochure|receipt|invoice|postage stamp|stamp|memorial plaque|plaque|gravestone|tombstone|headstone|cemetery|obituary|manuscript|certificate|diploma|newspaper|clipart|clip art|vector|infographic|meme|qr code|barcode|watermark|locator map|svg|signature|autograph|disambiguation|wikimedia commons|dall[·\s-]?e|midjourney|stable diffusion|ai generated|illustration|engraving|etching|woodcut|lithograph|caricature|cartoon|comic strip|aesop|ticket|coupon|billboard|price tag|catalogue|catalog|front page)\b/i;
+
+const NOISY_CONTEXT_RE = /\b(band|concert|festival|fringe|gig|live at|live on stage|album|tracklist|lyrics|singer|musician|blues|orchestra|dj set|menu|bistro|statue|fu dog|foo dog|figurine|plush|toy|lego|minecraft|roblox|cosplay|tattoo|t-shirt|for sale|ebay|etsy|auction)\b/i;
+
+const CAMERA_FILE_RE = /^(img|dsc|dscn|dscf|pxl|mvimg|vid|mov|photo|image|pict|dcim)[_\-\s]?\d{3,}/i;
+
+const ARCHIVAL_SUBSOURCES = new Set([
+  'smithsonian', 'europeana', 'nypl', 'clevelandmuseum', 'met', 'brooklynmuseum', 'artinstitute', 'museumsvictoria', 'rijksmuseum', 'wellcome', 'geographorguk',
+]);
+
+const HISTORY_QUERY_RE = /\b(history|historic|historical|ancient|museum|painting|art|sculpture|statue|vintage|antique|war|king|queen|medieval|heritage)\b/i;
+
+function stemWord(w: string): string {
+  if (w.length > 5 && w.endsWith('ies')) return `${w.slice(0, -3)}y`;
+  if (w.length > 5 && w.endsWith('es') && /(ches|shes|xes|zes|sses)$/.test(w)) return w.slice(0, -2);
+  if (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') && !w.endsWith('us')) return w.slice(0, -1);
+  return w;
+}
+
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function scoreClipRelevance(clip: RankedClip, query: string, orientation: string): number {
+  const qClean = query.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  const qTokens = qClean.split(' ').filter((w) => w.length >= 2 && !QUERY_STOP.has(w));
+  if (qTokens.length === 0) return 0;
+
+  const rawTitle = (clip._rawTitle ?? clip.title ?? '').toLowerCase();
+  const tagsArr = (clip._tags ?? []).map((t) => t.toLowerCase());
+  const tagsText = tagsArr.join(' ');
+  const combined = `${rawTitle} ${tagsText}`;
+
+  if (JUNK_MEDIA_RE.test(rawTitle)) return -200;
+
+  let score = 0;
+
+  // Exact full phrase in title or tags
+  if (qTokens.length >= 2) {
+    const phrase = qTokens.join(' ');
+    if (rawTitle.includes(phrase)) score += 130;
+    else if (tagsText.includes(phrase)) score += 70;
+  } else if (rawTitle.trim() === qTokens[0]) {
+    score += 110;
+  }
+
+  // Per-token matching (first token carries highest weight as primary subject)
+  let matchedCount = 0;
+  let titleMatchedCount = 0;
+  let subjectMatched = false;
+
+  qTokens.forEach((tok, idx) => {
+    const st = stemWord(tok);
+    const re = new RegExp(`\\b${escapeRe(st)}[a-z]{0,3}\\b`, 'i');
+    const inTitle = re.test(rawTitle);
+    const inTags = !inTitle && re.test(tagsText);
+    if (inTitle) {
+      score += idx === 0 ? 75 : 55;
+      matchedCount++;
+      titleMatchedCount++;
+      if (idx === 0) subjectMatched = true;
+    } else if (inTags) {
+      score += idx === 0 ? 40 : 28;
+      matchedCount++;
+      if (idx === 0) subjectMatched = true;
+    } else if (combined.includes(tok) && tok.length >= 4) {
+      score += idx === 0 ? 18 : 12;
+      matchedCount++;
+      if (idx === 0) subjectMatched = true;
+    }
+  });
+
+  // Zero-match clip gets dropped behind any relevant clip
+  if (matchedCount === 0) return -80;
+
+  // Coverage bonus (all words matched = strong on-topic match)
+  const ratio = matchedCount / qTokens.length;
+  if (ratio === 1 && qTokens.length >= 2) score += 65;
+  else if (ratio >= 0.5 && qTokens.length >= 3) score += 20;
+
+  // Penalize missing the primary subject noun when query has 2+ words (e.g. "buffalo" for "lion savanna")
+  if (qTokens.length >= 2 && !subjectMatched) {
+    score -= 55;
+  }
+
+  // Wikipedia exact/disambiguation/list-of sanity & curated lead-photo bonus
+  const rawTitleNorm = rawTitle.replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  const phrase = qTokens.join(' ');
+  const isExactTitle = rawTitleNorm === phrase;
+  if (isExactTitle) {
+    score += 55;
+  }
+
+  if (clip.source === 'Wikipedia') {
+    if (/^list of\b/i.test(rawTitleNorm) || /\((film|song|album|band|novel|tv series|video game|company|episode|surname|musician|singer|restaurant|casino)\)/i.test(rawTitle)) {
+      score -= 100;
+    } else if (titleMatchedCount > 0 && subjectMatched) {
+      // Curated Wikipedia lead photos are consistently iconic and accurate for landmarks, animals, foods & places
+      score += isExactTitle ? 28 : 16;
+    }
+  }
+
+  // Penalize rambling Flickr diary captions, quotes, hashtags, bands/statues/toys unless asked for
+  const titleWords = rawTitleNorm.split(' ').filter(Boolean);
+  if (titleMatchedCount > 0 && !CAMERA_FILE_RE.test(rawTitle.trim())) {
+    if (titleWords.length <= qTokens.length + 2) score += 25;
+    else if (titleWords.length >= 15) score -= 55;
+    else if (titleWords.length >= 10) score -= 35;
+    else if (titleWords.length >= 7) score -= 12;
+  }
+  if (/[#"'‘’“”]/.test(rawTitle)) {
+    score -= 22;
+  }
+  const noisyMatch = NOISY_CONTEXT_RE.exec(rawTitle);
+  if (noisyMatch && !qClean.includes(noisyMatch[1].toLowerCase())) {
+    score -= 95;
+  }
+  if (/\b1[5-8]\d{2}\b/.test(rawTitle) && !HISTORY_QUERY_RE.test(qClean)) {
+    score -= 60;
+  }
+
+  // Source quality nudges
+  if (clip._subSource) {
+    if (ARCHIVAL_SUBSOURCES.has(clip._subSource) && !HISTORY_QUERY_RE.test(qClean)) {
+      score -= 35;
+    } else if (['stocksnap', 'rawpixel', 'wordpress', 'pexels', 'unsplash', 'flickr'].includes(clip._subSource)) {
+      score += 12;
+    }
+  }
+
+  // Camera filename without descriptive title (still allowed if tags matched strongly)
+  if (CAMERA_FILE_RE.test(rawTitle.trim()) && titleMatchedCount === 0) {
+    score -= 12;
+  }
+
+  // Real videos only get a small bonus when they genuinely match in the title
+  if (clip.mediaType === 'video') {
+    if (titleMatchedCount > 0 && subjectMatched) score += 12;
+    else score -= 45;
+  }
+
+  // Tiny resolution & orientation nudges (never override relevance)
+  if (Math.min(clip.width, clip.height) >= 600) score += 6;
+  if (orientation !== 'all' && clip.orientation === orientation) score += 6;
+
+  return score;
 }
 
 function getOrientation(w: number, h: number): 'portrait' | 'landscape' | 'square' {
@@ -557,22 +717,21 @@ async function searchNasaImages(query: string, limitCount: number, page = 1): Pr
 
 async function searchOpenverseImages(
   query: string,
-  orientation: string,
+  _orientation: string,
   limitCount: number,
   page = 1,
   strictMode = true
-): Promise<StockClip[]> {
+): Promise<RankedClip[]> {
   const url = new URL('https://api.openverse.org/v1/images/');
   url.searchParams.set('q', query);
   url.searchParams.set('page', String(Math.max(1, Math.min(20, page))));
-  url.searchParams.set('page_size', String(Math.min(Math.max(limitCount + 8, 16), 20)));
+  url.searchParams.set('page_size', '20');
   url.searchParams.set('mature', 'false');
+  // Always keep category=photograph so diagrams/clipart/scans don't pollute videos.
+  // Never filter by aspect_ratio here — it drops ~85% of top matches for 9:16, and FFmpeg center-crops cleanly.
+  url.searchParams.set('category', 'photograph');
   if (strictMode) {
-    url.searchParams.set('category', 'photograph');
     url.searchParams.set('license_type', 'modification');
-    if (orientation === 'landscape') url.searchParams.set('aspect_ratio', 'wide');
-    else if (orientation === 'portrait') url.searchParams.set('aspect_ratio', 'tall');
-    else if (orientation === 'square') url.searchParams.set('aspect_ratio', 'square');
   }
 
   const res = await fetch(url, {
@@ -589,14 +748,24 @@ async function searchOpenverseImages(
       foreign_landing_url?: string;
       creator?: string;
       license?: string;
+      source?: string;
       width?: number;
       height?: number;
+      tags?: Array<{ name?: string }>;
     }>;
   };
 
-  const clips: StockClip[] = [];
+  const clips: RankedClip[] = [];
   for (const r of data.results ?? []) {
     if (!r.id) continue;
+    const w = r.width || 0;
+    const h = r.height || 0;
+    if (w > 0 && h > 0) {
+      if (w < 400 || h < 280) continue;
+      const ar = w / h;
+      if (ar > 3.2 || ar < 0.32) continue;
+    }
+
     const rawUrl = (r.url || '').replace(/^http:/, 'https:');
     const thumbRaw = (r.thumbnail || `https://api.openverse.org/v1/images/${r.id}/thumb/`).replace(/^http:/, 'https:');
 
@@ -613,10 +782,12 @@ async function searchOpenverseImages(
     }
     if (!chosenUrl) continue;
 
-    const w = r.width || 1024;
-    const h = r.height || 683;
-    const cleanTitle = stripHtml(r.title || query).replace(/[_]+/g, ' ').trim().slice(0, 90) || query;
+    const rawTitle = stripHtml(r.title || '').replace(/[_]+/g, ' ').trim();
+    const cleanTitle = rawTitle.slice(0, 90) || query;
+    const tags = (r.tags ?? []).map((t) => stripHtml(t.name || '').toLowerCase()).filter(Boolean);
     const lic = (r.license || 'cc').toUpperCase();
+    const fw = w || 1024;
+    const fh = h || 683;
     clips.push({
       id: `ov-${r.id}`,
       title: cleanTitle,
@@ -625,32 +796,33 @@ async function searchOpenverseImages(
       videoUrl: chosenUrl,
       proxyUrl: `/api/stock/proxy?url=${encodeURIComponent(chosenUrl)}`,
       duration: 0,
-      width: w,
-      height: h,
-      orientation: getOrientation(w, h),
+      width: fw,
+      height: fh,
+      orientation: getOrientation(fw, fh),
       source: 'Openverse',
       author: stripHtml(r.creator || 'Openverse Creator').slice(0, 60),
       license: lic.startsWith('CC') || lic === 'PDM' ? lic : `CC ${lic}`,
       pageUrl: r.foreign_landing_url || `https://openverse.org/image/${r.id}`,
+      _tags: tags,
+      _subSource: (r.source || '').toLowerCase(),
+      _rawTitle: rawTitle,
     });
-    if (clips.length >= limitCount) break;
   }
 
-  if (clips.length < 4 && strictMode) {
-    const extra = await searchOpenverseImages(query, orientation, limitCount, page, false);
+  if (clips.length < 6 && strictMode) {
+    const extra = await searchOpenverseImages(query, _orientation, limitCount, page, false);
     const seen = new Set(clips.map((c) => c.id));
     for (const c of extra) {
       if (!seen.has(c.id)) {
         seen.add(c.id);
         clips.push(c);
-        if (clips.length >= limitCount) break;
       }
     }
   }
-  return clips;
+  return clips.slice(0, Math.max(limitCount, 20));
 }
 
-async function searchWikipediaImages(query: string, limitCount: number, page = 1): Promise<StockClip[]> {
+async function searchWikipediaImages(query: string, limitCount: number, page = 1): Promise<RankedClip[]> {
   const url = new URL('https://en.wikipedia.org/w/api.php');
   url.searchParams.set('action', 'query');
   url.searchParams.set('format', 'json');
@@ -660,7 +832,7 @@ async function searchWikipediaImages(query: string, limitCount: number, page = 1
   if (page > 1) {
     url.searchParams.set('gsroffset', String((page - 1) * 8));
   }
-  url.searchParams.set('prop', 'pageimages');
+  url.searchParams.set('prop', 'pageimages|description');
   url.searchParams.set('pithumbsize', '1280');
 
   const res = await fetch(url, {
@@ -673,20 +845,25 @@ async function searchWikipediaImages(query: string, limitCount: number, page = 1
     query?: {
       pages?: Record<string, {
         pageid: number;
+        index?: number;
         title: string;
+        description?: string;
         thumbnail?: { source?: string; width?: number; height?: number };
       }>;
     };
   };
   if (data.error) throw new Error(data.error.code || 'Wikipedia search error');
 
-  const clips: StockClip[] = [];
-  for (const p of Object.values(data.query?.pages ?? {})) {
+  const pages = Object.values(data.query?.pages ?? {}).sort((a, b) => (a.index ?? 99) - (b.index ?? 99));
+  const clips: RankedClip[] = [];
+  for (const p of pages) {
     const src = p.thumbnail?.source?.split('?')[0] || '';
     const w = p.thumbnail?.width || 0;
     const h = p.thumbnail?.height || 0;
     if (!src || w < 480 || h < 280) continue;
-    if (/\.svg(\.png)?$/i.test(src) || /flag_of|coat_of_arms|logo|icon|map\./i.test(src)) continue;
+    const ar = w / h;
+    if (ar > 3.2 || ar < 0.32) continue;
+    if (/\.svg(\.png)?$/i.test(src) || /flag_of|coat_of_arms|logo|icon|map\.|_map_|seal_of|emblem|locator/i.test(src)) continue;
     if (!isSafeStockUrl(src)) continue;
     clips.push({
       id: `wp-${p.pageid}`,
@@ -703,35 +880,40 @@ async function searchWikipediaImages(query: string, limitCount: number, page = 1
       author: 'Wikimedia Commons',
       license: 'Free Media License',
       pageUrl: `https://en.wikipedia.org/?curid=${p.pageid}`,
+      _tags: p.description ? [p.description.toLowerCase()] : [],
+      _rawTitle: p.title,
     });
     if (clips.length >= limitCount) break;
   }
   return clips;
 }
 
-async function searchInternetArchiveVideos(query: string, limitCount: number, page = 1): Promise<StockClip[]> {
+async function searchInternetArchiveVideos(query: string, limitCount: number, page = 1): Promise<RankedClip[]> {
   const cleanQ = query.replace(/[^a-zA-Z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!cleanQ) return [];
+  const words = cleanQ.split(' ').filter((w) => w.length >= 2);
+  if (words.length === 0) return [];
+  // Require title match and stick strictly to stock_footage (not opensource_movies, which has random unrelated films)
+  const titleClause = words.map((w) => `title:${w}`).join(' AND ');
   const url = new URL('https://archive.org/advancedsearch.php');
   url.searchParams.set(
     'q',
-    `(${cleanQ}) AND mediatype:movies AND collection:(stock_footage OR opensource_movies) AND format:MPEG4`
+    `(${titleClause}) AND mediatype:movies AND collection:stock_footage AND format:MPEG4`
   );
-  url.searchParams.append('fl[]', 'identifier,title,creator');
-  url.searchParams.set('rows', String(Math.min(limitCount + 3, 6)));
-  url.searchParams.set('page', String(Math.max(1, Math.min(10, page))));
+  url.searchParams.append('fl[]', 'identifier,title,creator,subject');
+  url.searchParams.set('rows', String(Math.min(limitCount + 2, 5)));
+  url.searchParams.set('page', String(Math.max(1, Math.min(8, page))));
   url.searchParams.set('output', 'json');
 
-  const res = await fetch(url, { signal: AbortSignal.timeout(7000) });
+  const res = await fetch(url, { signal: AbortSignal.timeout(6500) });
   if (!res.ok) throw new Error(`Internet Archive HTTP ${res.status}`);
   const data = (await res.json()) as {
     response?: {
-      docs?: Array<{ identifier?: string; title?: string; creator?: string | string[] }>;
+      docs?: Array<{ identifier?: string; title?: string; creator?: string | string[]; subject?: string | string[] }>;
     };
   };
 
   const docs = (data.response?.docs ?? []).slice(0, Math.min(limitCount, 4));
-  const clips: StockClip[] = [];
+  const clips: RankedClip[] = [];
 
   await Promise.all(
     docs.map(async (doc) => {
@@ -739,7 +921,7 @@ async function searchInternetArchiveVideos(query: string, limitCount: number, pa
       if (!id || !/^[a-zA-Z0-9._-]+$/.test(id)) return;
       try {
         const mRes = await fetch(`https://archive.org/metadata/${encodeURIComponent(id)}/files`, {
-          signal: AbortSignal.timeout(5000),
+          signal: AbortSignal.timeout(4500),
         });
         if (!mRes.ok) return;
         const mData = (await mRes.json()) as {
@@ -754,13 +936,15 @@ async function searchInternetArchiveVideos(query: string, limitCount: number, pa
         const rawUrl = `https://archive.org/download/${encodeURIComponent(id)}/${encodedPath}`;
         if (!isSafeStockUrl(rawUrl)) return;
         const dur = Math.round(Number(mp4.length) || 10);
-        if (dur > 600) return;
+        if (dur > 300) return;
         const w = Number(mp4.width) || 1280;
         const h = Number(mp4.height) || 720;
         const creatorStr = Array.isArray(doc.creator) ? doc.creator[0] : doc.creator;
+        const subjects = Array.isArray(doc.subject) ? doc.subject : doc.subject ? [doc.subject] : [];
+        const rawTitle = stripHtml(String(doc.title || id));
         clips.push({
           id: `ia-${id}`,
-          title: stripHtml(String(doc.title || id)).slice(0, 90),
+          title: rawTitle.slice(0, 90),
           mediaType: 'video',
           thumbnail: `https://archive.org/services/img/${encodeURIComponent(id)}`,
           videoUrl: rawUrl,
@@ -773,6 +957,8 @@ async function searchInternetArchiveVideos(query: string, limitCount: number, pa
           author: stripHtml(creatorStr || 'Internet Archive').slice(0, 60),
           license: 'Public Domain / CC',
           pageUrl: `https://archive.org/details/${encodeURIComponent(id)}`,
+          _tags: subjects.map((s) => stripHtml(String(s)).toLowerCase()),
+          _rawTitle: rawTitle,
         });
       } catch {
         // skip individual failing item
@@ -1481,13 +1667,61 @@ async function startServer(): Promise<void> {
     });
   });
 
+  // Free, zero-key Hindi/Hinglish -> English translation helper for accurate visual matching (subtitles stay original)
+  const translateCache = new Map<string, string>();
+  const translateOne = async (raw: string): Promise<string> => {
+    const clean = raw.trim().slice(0, 260);
+    if (!clean) return '';
+    const cached = translateCache.get(clean);
+    if (cached !== undefined) return cached;
+    try {
+      const u = new URL('https://api.mymemory.translated.net/get');
+      u.searchParams.set('q', clean);
+      u.searchParams.set('langpair', 'hi|en');
+      const r = await fetch(u, { signal: AbortSignal.timeout(2800) });
+      if (!r.ok) return clean;
+      const d = (await r.json()) as { responseStatus?: number; responseData?: { translatedText?: string } };
+      const out = (d.responseData?.translatedText || '').trim();
+      if (!out || /MYMEMORY WARNING/i.test(out) || d.responseStatus === 429) return clean;
+      if (translateCache.size >= 500) {
+        const firstKey = translateCache.keys().next().value;
+        if (firstKey !== undefined) translateCache.delete(firstKey);
+      }
+      translateCache.set(clean, out);
+      return out;
+    } catch {
+      return clean;
+    }
+  };
+
+  app.post('/api/translate', async (req, res) => {
+    const body = req.body as { texts?: unknown };
+    if (!body || !Array.isArray(body.texts)) {
+      res.status(400).json({ error: 'texts array required' });
+      return;
+    }
+    const items = body.texts.slice(0, 16).map((t) => (typeof t === 'string' ? t : ''));
+    const results: string[] = new Array(items.length).fill('');
+    const concurrency = 3;
+    let cursor = 0;
+    await Promise.all(
+      Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+        while (cursor < items.length) {
+          const idx = cursor++;
+          results[idx] = await translateOne(items[idx]);
+        }
+      })
+    );
+    res.json({ translations: results });
+  });
+
   app.get('/api/stock/search', async (req, res) => {
     const q = String(req.query.q || '').trim().slice(0, 100);
     const orientation = String(req.query.orientation || 'all').toLowerCase();
     const source = String(req.query.source || 'auto').toLowerCase();
     const mediaType = String(req.query.media_type || 'all').toLowerCase();
     const page = Math.max(1, Math.min(15, Number(req.query.page) || 1));
-    const perPage = Math.max(1, Math.min(24, Number(req.query.per_page) || 12));
+    const perPage = Math.max(1, Math.min(24, Number(req.query.per_page) || 16));
 
     if (!q) {
       res.status(400).json({ error: 'Please enter a search keyword.' });
@@ -1500,7 +1734,7 @@ async function startServer(): Promise<void> {
 
     const warnings: string[] = [];
     const sourcesUsed: string[] = [];
-    const allClips: StockClip[] = [];
+    const allClips: RankedClip[] = [];
     const tasks: Array<Promise<void>> = [];
 
     if (wantVideos && (source === 'auto' || source === 'pexels') && process.env.PEXELS_API_KEY?.trim()) {
@@ -1518,13 +1752,27 @@ async function startServer(): Promise<void> {
 
     if (wantImages && (source === 'auto' || source === 'openverse')) {
       tasks.push(
-        searchOpenverseImages(q, orientation, Math.min(perPage, 14), page)
+        searchOpenverseImages(q, orientation, Math.max(perPage, 20), page)
           .then((list) => {
             if (list.length) sourcesUsed.push('Openverse');
             allClips.push(...list);
           })
           .catch(() => {
             warnings.push('Openverse photo search temporarily unavailable.');
+          })
+      );
+    }
+
+    // Run Wikipedia in parallel with Openverse — excels at exact animals, landmarks, foods, festivals & places
+    if (wantImages && (source === 'auto' || source === 'wikipedia') && page <= 3) {
+      tasks.push(
+        searchWikipediaImages(q, Math.min(perPage, 10), page)
+          .then((list) => {
+            if (list.length) sourcesUsed.push('Wikipedia');
+            allClips.push(...list);
+          })
+          .catch(() => {
+            if (source === 'wikipedia') warnings.push('Wikipedia photo search temporarily unavailable.');
           })
       );
     }
@@ -1580,71 +1828,47 @@ async function startServer(): Promise<void> {
       }
     }
 
-    if (wantImages && source === 'wikipedia') {
-      tasks.push(
-        searchWikipediaImages(q, Math.min(perPage, 10), page)
-          .then((list) => {
-            if (list.length) sourcesUsed.push('Wikipedia');
-            allClips.push(...list);
-          })
-          .catch(() => {
-            warnings.push('Wikipedia photo search temporarily unavailable.');
-          })
-      );
-    }
-
     await Promise.all(tasks);
 
-    // If auto mode found too few images, supplement with Wikipedia Commons page images
-    const imageCount = allClips.filter((c) => c.mediaType === 'image').length;
-    if (wantImages && source === 'auto' && imageCount < 6) {
-      try {
-        const wp = await searchWikipediaImages(q, Math.min(perPage, 10), page);
-        if (wp.length) {
-          sourcesUsed.push('Wikipedia');
-          allClips.push(...wp);
-        }
-      } catch {
-        // ignore backup failure
-      }
+    // Score every clip strictly against the query tokens (title + tags + description)
+    for (const c of allClips) {
+      c.relevance = scoreClipRelevance(c, q, orientation);
     }
 
-    // Deduplicate by URL and normalized title
+    // Drop junk and zero-match clips whenever any genuinely relevant clip exists
+    const nonJunk = allClips.filter((c) => (c.relevance ?? 0) > -150);
+    const positive = nonJunk.filter((c) => (c.relevance ?? 0) > 0);
+    const pool = positive.length > 0 ? positive : nonJunk;
+
+    // Deduplicate by URL, normalized title, and cap repeat uploads from the same photographer/album
+    pool.sort((a, b) => (b.relevance ?? 0) - (a.relevance ?? 0));
     const seenUrls = new Set<string>();
     const seenTitles = new Set<string>();
-    let unique = allClips.filter((c) => {
+    const authorCounts = new Map<string, number>();
+    const unique: StockClip[] = [];
+    for (const c of pool) {
       const normUrl = c.videoUrl.split('?')[0].toLowerCase();
       const normTitle = c.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-      if (seenUrls.has(normUrl)) return false;
-      if (normTitle.length > 6 && seenTitles.has(`${c.mediaType}:${normTitle}`)) return false;
+      if (seenUrls.has(normUrl)) continue;
+      if (normTitle.length > 6 && seenTitles.has(`${c.mediaType}:${normTitle}`)) continue;
+      const authorKey = (c.author || '').toLowerCase().trim();
+      const isGenericAuthor = !authorKey || authorKey === 'wikimedia commons' || authorKey === 'openverse creator' || authorKey === 'nasa';
+      if (!isGenericAuthor && (authorCounts.get(authorKey) ?? 0) >= 2 && unique.length >= 2) {
+        continue;
+      }
       seenUrls.add(normUrl);
       if (normTitle.length > 6) seenTitles.add(`${c.mediaType}:${normTitle}`);
-      return true;
-    });
-
-    if (orientation === 'portrait' || orientation === 'landscape' || orientation === 'square') {
-      const exact = unique.filter((c) => c.orientation === orientation);
-      const rest = unique.filter((c) => c.orientation !== orientation);
-      unique = [...exact, ...rest];
-    }
-
-    // When returning both types, interleave so videos and photos are balanced
-    if (mediaType === 'all') {
-      const vids = unique.filter((c) => c.mediaType === 'video');
-      const imgs = unique.filter((c) => c.mediaType === 'image');
-      const mixed: StockClip[] = [];
-      const maxLen = Math.max(vids.length, imgs.length);
-      for (let i = 0; i < maxLen; i++) {
-        if (i < imgs.length) mixed.push(imgs[i]);
-        if (i < vids.length) mixed.push(vids[i]);
-      }
-      unique = mixed;
+      if (!isGenericAuthor) authorCounts.set(authorKey, (authorCounts.get(authorKey) ?? 0) + 1);
+      // Strip internal scoring fields before sending over HTTP
+      const { _tags: _t, _subSource: _s, _rawTitle: _r, ...publicClip } = c;
+      unique.push(publicClip);
+      if (unique.length >= perPage) break;
     }
 
     res.json({
       query: q,
       page,
-      clips: unique.slice(0, perPage),
+      clips: unique,
       sourcesUsed: Array.from(new Set(sourcesUsed)),
       warnings: unique.length > 0 ? [] : warnings,
     });

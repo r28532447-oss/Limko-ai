@@ -56,6 +56,7 @@ export interface StockClip {
   author: string;
   license: string;
   pageUrl: string;
+  relevance?: number;
 }
 
 export interface MusicTrack {

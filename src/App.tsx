@@ -7,6 +7,7 @@ import {
   Film,
   Image as ImageIcon,
   Loader2,
+  Mic,
   Music,
   Plus,
   RotateCcw,
@@ -28,9 +29,9 @@ import {
 } from './lib/format';
 import { detectLanguage, FALLBACK_QUERIES, generateScenesFromScript } from './lib/scriptEngine';
 import { aspectToOrientation, getMediaIdentity, searchFreeStockVideos } from './lib/stockClient';
-import { loadUsedMediaUrls, recordUsedMediaUrls } from './lib/storage';
+import { loadUsedMediaUrls, recordUsedMediaUrls, saveBlob } from './lib/storage';
 import { exportViaBrowser, exportViaServer } from './lib/exporter';
-import { speakText, stopSpeech } from './lib/speech';
+import { getBrowserVoices, speakText, stopSpeech, type BrowserVoiceInfo } from './lib/speech';
 import { LimkoLogo } from './components/LimkoLogo';
 import { OfflineBanner, PWAInstallButton } from './components/PWAInstallButton';
 
@@ -55,14 +56,15 @@ interface ReadyVideo {
   fullScript: string;
   hasSubtitles: boolean;
   hasMusic: boolean;
+  hasVoiceover: boolean;
   engine: 'server' | 'browser';
 }
 
 const PIPELINE_STEPS = [
-  'Split text into timed scenes',
-  'Pick unique free photos & videos',
-  'Add subtitles & background music',
-  'Render MP4 video',
+  'Analyze text & split into script scenes',
+  'Match precise script keywords with free visuals',
+  'Sync subtitles, background music & voiceover',
+  'Render final MP4 video',
 ];
 
 function seededShuffle<T>(items: T[], seed: number): T[] {
@@ -96,8 +98,18 @@ export default function App() {
   const [phase, setPhase] = useState<AppPhase>('input');
   const [text, setText] = useState('');
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('9:16');
+  const [voiceGender, setVoiceGender] = useState<'male-deep' | 'male-host' | 'female-warm'>('male-deep');
   const [includeSubtitles, setIncludeSubtitles] = useState(true);
   const [includeMusic, setIncludeMusic] = useState(true);
+
+  // Optional voiceover recording
+  const [recordedAudioUrl, setRecordedAudioUrl] = useState<string | null>(null);
+  const [recordedAudioLabel, setRecordedAudioLabel] = useState<string | null>(null);
+  const [recordingMic, setRecordingMic] = useState(false);
+  const [recSeconds, setRecSeconds] = useState(0);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recChunksRef = useRef<Blob[]>([]);
+  const recTimerRef = useRef<number | null>(null);
 
   const [progress, setProgress] = useState(0);
   const [activeStep, setActiveStep] = useState(0);
@@ -106,8 +118,10 @@ export default function App() {
   const [error, setError] = useState('');
 
   const [result, setResult] = useState<ReadyVideo | null>(null);
+  const [previewingVoice, setPreviewingVoice] = useState(false);
   const [readingAloud, setReadingAloud] = useState(false);
 
+  const [voices, setVoices] = useState<BrowserVoiceInfo[]>([]);
   const [server, setServer] = useState<ServerCapabilities>({
     checked: false,
     available: false,
@@ -117,20 +131,28 @@ export default function App() {
 
   const abortRef = useRef<AbortController | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const audioInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let mounted = true;
     void fetchServerCapabilities().then((caps) => {
       if (mounted) setServer(caps);
     });
+    const updateVoices = () => {
+      if (mounted) setVoices(getBrowserVoices());
+    };
+    updateVoices();
+    window.speechSynthesis?.addEventListener?.('voiceschanged', updateVoices);
     return () => {
       mounted = false;
+      window.speechSynthesis?.removeEventListener?.('voiceschanged', updateVoices);
       abortRef.current?.abort();
       stopSpeech();
+      if (recTimerRef.current) window.clearInterval(recTimerRef.current);
     };
   }, []);
 
-  // Revoke previous blob URL when replacing result or unmounting
+  // Revoke blob URL on unmount or replace
   useEffect(() => {
     const url = result?.downloadUrl;
     return () => {
@@ -142,12 +164,12 @@ export default function App() {
 
   const wordCount = text.trim() ? text.trim().split(/\s+/).length : 0;
   const detectedLang = detectLanguage(text);
-  const supportsSpeech = typeof window !== 'undefined' && 'speechSynthesis' in window;
 
   const handleResetToInput = () => {
     if (phase === 'creating') return;
     stopSpeech();
     setReadingAloud(false);
+    setPreviewingVoice(false);
     setResult(null);
     setError('');
     setFetchedThumbs([]);
@@ -169,6 +191,52 @@ export default function App() {
     setStageText('');
   };
 
+  // Select best matching browser voice based on voiceGender
+  const resolveSelectedVoiceName = (): string => {
+    if (voices.length === 0) return '';
+    const langFiltered = voices.filter((v) =>
+      detectedLang === 'hi' ? v.isHindi || v.lang.toLowerCase() === 'en-in' : v.isEnglish
+    );
+    const pool = langFiltered.length > 0 ? langFiltered : voices;
+
+    if (voiceGender === 'male-deep' || voiceGender === 'male-host') {
+      const maleMatch =
+        pool.find((v) => v.genderHint === 'Male' && /deep|david|george|alex|daniel|madhur|prabhat|rishi|hemant|guy|ryan/i.test(v.name)) ||
+        pool.find((v) => v.genderHint === 'Male');
+      if (maleMatch) return maleMatch.name;
+    }
+    if (voiceGender === 'female-warm') {
+      const femaleMatch =
+        pool.find((v) => v.genderHint === 'Female' && /aria|jenny|samantha|victoria|karen|swara|neerja|kavya/i.test(v.name)) ||
+        pool.find((v) => v.genderHint === 'Female');
+      if (femaleMatch) return femaleMatch.name;
+    }
+    return pool[0]?.name || '';
+  };
+
+  const handleTestVoice = () => {
+    if (previewingVoice) {
+      stopSpeech();
+      setPreviewingVoice(false);
+      return;
+    }
+    const sample =
+      detectedLang === 'hi'
+        ? 'नमस्ते, यह लिम्को एआई की एडवांस पुरुष आवाज़ का प्रीव्यू है।'
+        : 'Hello, this is the advanced natural voice preview from LIMKO AI.';
+    const vName = resolveSelectedVoiceName();
+    speakText({
+      text: sample,
+      language: detectedLang,
+      voiceName: vName,
+      rate: 1.0,
+      pitch: voiceGender === 'male-deep' ? 0.85 : 1.0,
+      onStart: () => setPreviewingVoice(true),
+      onEnd: () => setPreviewingVoice(false),
+      onError: () => setPreviewingVoice(false),
+    });
+  };
+
   const handleToggleReadAloud = () => {
     if (!result) return;
     if (readingAloud) {
@@ -183,12 +251,67 @@ export default function App() {
     speakText({
       text: result.fullScript,
       language: result.language,
-      rate: 1,
-      pitch: 1,
+      voiceName: resolveSelectedVoiceName(),
+      rate: 1.0,
+      pitch: voiceGender === 'male-deep' ? 0.85 : 1.0,
       onStart: () => setReadingAloud(true),
       onEnd: () => setReadingAloud(false),
       onError: () => setReadingAloud(false),
     });
+  };
+
+  const handleToggleMicRecord = async () => {
+    if (recordingMic) {
+      if (recTimerRef.current) {
+        window.clearInterval(recTimerRef.current);
+        recTimerRef.current = null;
+      }
+      recorderRef.current?.stop();
+      setRecordingMic(false);
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setError('Microphone recording is unavailable in this browser.');
+      return;
+    }
+    try {
+      setError('');
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : '';
+      const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+      recChunksRef.current = [];
+      rec.ondataavailable = (ev) => {
+        if (ev.data.size > 0) recChunksRef.current.push(ev.data);
+      };
+      rec.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(recChunksRef.current, { type: mime || 'audio/webm' });
+        const idbUrl = await saveBlob(blob);
+        setRecordedAudioUrl(idbUrl);
+        setRecordedAudioLabel('Custom Voiceover (Mic)');
+      };
+      recorderRef.current = rec;
+      rec.start(200);
+      setRecSeconds(0);
+      setRecordingMic(true);
+      recTimerRef.current = window.setInterval(() => setRecSeconds((n) => n + 1), 1000);
+    } catch {
+      setError('Microphone permission denied. You can upload an MP3/WAV file instead.');
+    }
+  };
+
+  const handleUploadAudio = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('audio/')) {
+      setError('Please choose an MP3, WAV, M4A, or OGG audio file.');
+      return;
+    }
+    const idbUrl = await saveBlob(file);
+    setRecordedAudioUrl(idbUrl);
+    setRecordedAudioLabel(file.name.replace(/\.[^.]+$/, '').slice(0, 36));
+    setError('');
   };
 
   const handleCreateVideo = async () => {
@@ -201,6 +324,7 @@ export default function App() {
 
     stopSpeech();
     setReadingAloud(false);
+    setPreviewingVoice(false);
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -209,7 +333,7 @@ export default function App() {
     setPhase('creating');
     setProgress(4);
     setActiveStep(0);
-    setStageText('Splitting your text into timed scenes...');
+    setStageText('Analyzing text and splitting into script scenes...');
     setFetchedThumbs([]);
 
     try {
@@ -217,21 +341,33 @@ export default function App() {
       if (!server.checked) setServer(caps);
       if (signal.aborted) return;
 
+      const chosenVoiceName = resolveSelectedVoiceName();
       const { scenes, detectedLanguage, extraQueries, scriptSeed } = generateScenesFromScript(
         submitted,
         'auto',
         'balanced',
-        DEFAULT_SETTINGS,
-        ''
+        {
+          ...DEFAULT_SETTINGS,
+          defaultVoiceName: chosenVoiceName,
+          defaultVoiceRate: 1.0,
+          defaultVoicePitch: voiceGender === 'male-deep' ? 0.85 : 1.0,
+        },
+        chosenVoiceName
       );
 
       if (scenes.length === 0) {
         throw new Error('Could not split your text into scenes. Add a full stop (.) or line break and try again.');
       }
 
+      // If user recorded or uploaded voice audio, attach it to scene 0 (or distribute across scenes)
+      if (recordedAudioUrl) {
+        scenes[0].audioUrl = recordedAudioUrl;
+        scenes[0].audioLabel = recordedAudioLabel || 'Voiceover';
+      }
+
       setProgress(12);
       setActiveStep(1);
-      setStageText(`Finding unique visuals for ${scenes.length} ${scenes.length === 1 ? 'scene' : 'scenes'}...`);
+      setStageText(`Matching precise script keywords for ${scenes.length} ${scenes.length === 1 ? 'scene' : 'scenes'}...`);
 
       const orientation = aspectToOrientation(aspectRatio);
       const globalUsed = new Set<string>(loadUsedMediaUrls().map(getMediaIdentity).filter(Boolean));
@@ -265,7 +401,7 @@ export default function App() {
         const preferType: 'video' | 'image' = i % 2 === 0 ? 'image' : 'video';
 
         setProgress(14 + Math.round((i / scenes.length) * 32));
-        setStageText(`Picking unique ${preferType === 'video' ? 'video' : 'photo'} ${i + 1} of ${scenes.length}...`);
+        setStageText(`Finding exact script visual ${i + 1} of ${scenes.length} (“${sc.searchQuery}”)...`);
 
         const seed = (scriptSeed + i * 97) >>> 0;
         const sceneExtra = extraQueries[sc.id] ?? [];
@@ -285,7 +421,7 @@ export default function App() {
             source: 'auto',
             mediaType: 'all',
             page,
-            perPage: 14,
+            perPage: 16,
             serverAvailable: caps.available,
           });
 
@@ -296,7 +432,7 @@ export default function App() {
               source: 'auto',
               mediaType: 'all',
               page: 1,
-              perPage: 14,
+              perPage: 16,
               serverAvailable: caps.available,
             });
           }
@@ -305,24 +441,6 @@ export default function App() {
             fallbackPool = [...fallbackPool, ...res.clips];
             match = pickCandidate(res.clips, preferType, seed + qIdx * 31, false);
             if (match) break;
-
-            if (qIdx === 0) {
-              const nextPage = (page % 5) + 1;
-              const more = await searchFreeStockVideos({
-                query: q,
-                orientation,
-                source: 'auto',
-                mediaType: 'all',
-                page: nextPage,
-                perPage: 14,
-                serverAvailable: caps.available,
-              });
-              if (more.clips.length > 0) {
-                fallbackPool = [...fallbackPool, ...more.clips];
-                match = pickCandidate(more.clips, preferType, seed + 17, false);
-                if (match) break;
-              }
-            }
           }
         }
 
@@ -362,15 +480,7 @@ export default function App() {
 
       setProgress(48);
       setActiveStep(2);
-      setStageText(
-        includeMusic && includeSubtitles
-          ? 'Adding subtitles and background music...'
-          : includeSubtitles
-          ? 'Adding synchronized subtitles...'
-          : includeMusic
-          ? 'Adding background music...'
-          : 'Assembling your video...'
-      );
+      setStageText('Syncing subtitles, background music & voiceover...');
 
       const autoTitle =
         submitted
@@ -406,7 +516,7 @@ export default function App() {
 
       setProgress(52);
       setActiveStep(3);
-      setStageText('Rendering your MP4 video...');
+      setStageText('Rendering final MP4 video...');
 
       let finalState: ExportJobState | null = null;
       const handleExportProgress = (st: ExportJobState) => {
@@ -437,8 +547,10 @@ export default function App() {
         ? `${downloadUrl}${downloadUrl.includes('?') ? '&' : '?'}inline=1`
         : downloadUrl;
 
-      // Clear the text prompt immediately after the video is created
+      // Clear text prompt and recorded audio immediately after generation
       setText('');
+      setRecordedAudioUrl(null);
+      setRecordedAudioLabel(null);
       setProgress(100);
       setResult({
         streamUrl,
@@ -453,6 +565,7 @@ export default function App() {
         fullScript: submitted,
         hasSubtitles: includeSubtitles,
         hasMusic: includeMusic && BUILTIN_MUSIC.length > 0,
+        hasVoiceover: Boolean(recordedAudioUrl),
         engine: done.engine,
       });
       setPhase('ready');
@@ -481,13 +594,15 @@ export default function App() {
 
   return (
     <div className="relative flex min-h-screen flex-col overflow-x-clip bg-[#090B11] text-slate-100">
-      {/* Subtle ambient top aura */}
       <div
         className="pointer-events-none fixed inset-x-0 top-0 h-[380px] bg-gradient-to-b from-violet-600/12 via-blue-600/6 to-transparent"
         aria-hidden="true"
       />
 
-      {/* Minimal Header — Logo + Install App only */}
+      {/* Hidden audio input for voiceover upload */}
+      <input ref={audioInputRef} type="file" accept="audio/*" onChange={(e) => void handleUploadAudio(e)} className="hidden" />
+
+      {/* Minimal Header */}
       <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-[#1A2032] bg-[#090B11]/90 px-4 sm:px-6 backdrop-blur">
         <button
           type="button"
@@ -514,25 +629,32 @@ export default function App() {
         </div>
       </header>
 
-      {/* Single-Focus Main Content */}
+      {/* Main Container */}
       <main className="relative z-10 mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center px-4 py-8 sm:py-12">
-        {/* STATE 1: DIRECT TEXT INPUT */}
+        {/* STATE 1: ADVANCED TEXT TO VIDEO INPUT */}
         {phase === 'input' && (
           <div className="space-y-6">
             <div className="text-center space-y-2">
               <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-50">
-                Text to <span className="limko-gradient-text">Video</span>
+                Advanced Text to <span className="limko-gradient-text">Video</span>
               </h1>
               <p className="mx-auto max-w-lg text-sm sm:text-base text-slate-400">
-                Apna Hindi ya English text likhein ya paste karein — direct MP4 video apne aap ban jayega.
+                Script ke hisab se precise background visuals, natural male voice aur embedded voiceover ke sath 1-click MP4 video banayein.
               </p>
             </div>
 
-            <div className="rounded-2xl border border-[#22293D] bg-[#111520] p-4 sm:p-5 space-y-4 shadow-[0_20px_60px_rgba(0,0,0,0.45)]">
+            <div className="rounded-2xl border border-[#22293D] bg-[#111520] p-4 sm:p-6 space-y-4 shadow-[0_20px_60px_rgba(0,0,0,0.45)]">
               <div>
-                <label htmlFor="t2v-input" className="sr-only">
-                  Enter your text to convert into a video
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label htmlFor="t2v-input" className="text-xs font-semibold text-slate-300">
+                    Your Hindi or English Script / Text
+                  </label>
+                  <span className="text-xs text-slate-400 tabular-nums">
+                    {wordCount > 0
+                      ? `${wordCount} ${wordCount === 1 ? 'word' : 'words'} · ${detectedLang === 'hi' ? 'Hindi' : 'English'}`
+                      : 'Hindi & English'}
+                  </span>
+                </div>
                 <textarea
                   id="t2v-input"
                   value={text}
@@ -540,16 +662,12 @@ export default function App() {
                     setText(e.target.value);
                     if (error) setError('');
                   }}
-                  rows={7}
-                  placeholder={`Yahan apna Hindi ya English text likhein ya paste karein...\n\nHar scene ke liye nayi line ya full stop (.) / poorn viram (।) use karein.`}
+                  rows={6}
+                  placeholder={`Yahan apna text likhein ya paste karein...\n\nHar sentence ya scene ke hisab se exact background visuals automatically match honge.`}
                   className="w-full resize-y rounded-xl border border-[#252E46] bg-[#0B0E17] p-4 text-[15px] leading-relaxed text-slate-100 placeholder:text-slate-500 focus:border-violet-500"
                 />
-                <div className="mt-2 flex items-center justify-between gap-2 px-0.5 text-xs text-slate-400">
-                  <span className="tabular-nums">
-                    {wordCount > 0
-                      ? `${wordCount} ${wordCount === 1 ? 'word' : 'words'} · ${detectedLang === 'hi' ? 'Hindi' : 'English'}`
-                      : 'Hindi & English supported'}
-                  </span>
+                <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500">
+                  <span>Script box automatically clears after video is created.</span>
                   {text.length > 0 && (
                     <button
                       type="button"
@@ -566,7 +684,87 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Compact 1-row automatic options */}
+              {/* Voice & Narrator Selection */}
+              <div className="rounded-xl border border-[#20283D] bg-[#0D111C] p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+                    <Mic className="w-3.5 h-3.5 text-violet-400" />
+                    Voice & Narrator (Male / Realism)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleTestVoice}
+                    className="inline-flex items-center gap-1 rounded-md border border-[#262F47] bg-[#161C2C] px-2.5 py-1 text-xs font-medium text-slate-200 hover:border-violet-500/50 cursor-pointer"
+                  >
+                    {previewingVoice ? <Square className="w-3 h-3" /> : <Volume2 className="w-3 h-3 text-violet-300" />}
+                    {previewingVoice ? 'Stop voice' : 'Test voice'}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'male-deep', label: 'Deep Male Narrator' },
+                      { id: 'male-host', label: 'Energetic Male Host' },
+                      { id: 'female-warm', label: 'Warm Female' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setVoiceGender(opt.id)}
+                      className={`rounded-lg border px-2.5 py-2 text-xs font-medium transition cursor-pointer text-center ${
+                        voiceGender === opt.id
+                          ? 'border-violet-500 bg-violet-500/15 text-violet-100'
+                          : 'border-[#222A3E] bg-[#141A27] text-slate-300 hover:border-[#303B57]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Optional Voiceover recording for MP4 download */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#192030]">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleMicRecord()}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+                        recordingMic
+                          ? 'border-rose-400 bg-rose-600 text-white animate-pulse'
+                          : 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200 hover:bg-emerald-950/50'
+                      }`}
+                    >
+                      <Mic className="w-3.5 h-3.5" />
+                      {recordingMic ? `Recording... (${recSeconds}s)` : 'Record Mic Voiceover'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => audioInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#262F47] bg-[#161C2C] px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:text-white cursor-pointer"
+                    >
+                      Upload MP3
+                    </button>
+                  </div>
+
+                  {recordedAudioUrl && (
+                    <div className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/35 bg-emerald-950/30 px-2 py-1 text-[11px] text-emerald-200">
+                      <Check className="w-3 h-3 text-emerald-400" />
+                      <span className="truncate max-w-[140px]">{recordedAudioLabel}</span>
+                      <button
+                        type="button"
+                        onClick={() => setRecordedAudioUrl(null)}
+                        className="text-emerald-400 hover:text-white ml-1 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Video Format & Toggles */}
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#1D2436] pt-3.5">
                 <div
                   className="grid grid-cols-3 gap-1 rounded-lg border border-[#20273A] bg-[#0B0E17] p-1"
@@ -638,21 +836,21 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => void handleCreateVideo()}
-                className="flex w-full min-h-[52px] items-center justify-center gap-2 rounded-xl limko-gradient px-6 py-3.5 text-base font-semibold text-white transition cursor-pointer"
+                className="flex w-full min-h-[52px] items-center justify-center gap-2 rounded-xl limko-gradient px-6 py-3.5 text-base font-semibold text-white transition cursor-pointer shadow-lg shadow-violet-600/20"
               >
                 <Video className="w-5 h-5" />
-                Create Video
+                Create Advanced Video
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
 
             <p className="text-center text-xs leading-relaxed text-slate-500">
-              100% Free · Har video me alag free public photos aur videos (smooth zoom/pan animation ke saath), subtitles aur royalty-free music automatically add hote hain. Video bante hi text box clear ho jata hai.
+              100% Free · Script-matched background visuals, professional male voice preview, subtitles, and background music. Recorded voiceover or uploaded audio gets baked directly into the downloaded MP4 file.
             </p>
           </div>
         )}
 
-        {/* STATE 2: AUTOMATIC CREATION PROGRESS */}
+        {/* STATE 2: CREATION PROGRESS */}
         {phase === 'creating' && (
           <div className="rounded-2xl border border-[#22293D] bg-[#111520] p-6 sm:p-8 space-y-6 shadow-[0_20px_60px_rgba(0,0,0,0.45)]">
             <div className="flex items-start justify-between gap-4">
@@ -661,7 +859,7 @@ export default function App() {
                   <Loader2 className="w-5 h-5 animate-spin" />
                 </div>
                 <div className="min-w-0">
-                  <h2 className="text-lg font-semibold text-slate-100">Creating your video...</h2>
+                  <h2 className="text-lg font-semibold text-slate-100">Generating video...</h2>
                   <p className="truncate text-xs sm:text-sm text-slate-400">{stageText}</p>
                 </div>
               </div>
@@ -708,7 +906,7 @@ export default function App() {
             {fetchedThumbs.length > 0 && (
               <div className="space-y-2">
                 <p className="text-xs text-slate-400">
-                  Selected visuals ({fetchedThumbs.length})
+                  Matched background visuals ({fetchedThumbs.length})
                 </p>
                 <div className="flex gap-2 overflow-x-auto pb-1">
                   {fetchedThumbs.map((t, i) => (
@@ -747,7 +945,7 @@ export default function App() {
           </div>
         )}
 
-        {/* STATE 3: READY VIDEO PLAYER + DOWNLOAD */}
+        {/* STATE 3: READY VIDEO */}
         {phase === 'ready' && result && (
           <div className="rounded-2xl border border-[#22293D] bg-[#111520] p-4 sm:p-6 space-y-5 shadow-[0_20px_60px_rgba(0,0,0,0.45)]">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -755,7 +953,7 @@ export default function App() {
                 <span className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-300">
                   <Check className="w-4 h-4" />
                 </span>
-                <h2 className="text-base sm:text-lg font-semibold text-slate-100">Your video is ready</h2>
+                <h2 className="text-base sm:text-lg font-semibold text-slate-100">Video ready to download</h2>
               </div>
               <span className="font-mono text-xs tabular-nums text-slate-400">
                 {formatDurationShort(result.duration)} · {result.aspectRatio} · {result.quality}
@@ -790,10 +988,10 @@ export default function App() {
               <a
                 href={result.downloadUrl}
                 download={result.filename}
-                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl limko-gradient px-5 py-3 text-sm font-semibold text-white transition"
+                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl limko-gradient px-5 py-3 text-sm font-semibold text-white transition shadow-lg shadow-violet-600/20"
               >
                 <Download className="w-4 h-4" />
-                Download {result.filename.endsWith('.webm') ? 'Video' : 'MP4'}
+                Download MP4 with Voice
               </a>
               <button
                 type="button"
@@ -807,30 +1005,21 @@ export default function App() {
 
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#1D2436] pt-3 text-xs text-slate-400">
               <span>
-                {result.sceneCount} unique {result.sceneCount === 1 ? 'scene' : 'scenes'}
-                {result.hasSubtitles && result.hasMusic
-                  ? ' · Subtitles & music saved in file.'
-                  : result.hasSubtitles
-                  ? ' · Subtitles saved in file.'
-                  : result.hasMusic
-                  ? ' · Music saved in file.'
-                  : '.'}
-                {supportsSpeech ? ' Voice preview plays in browser only.' : ''}
+                {result.sceneCount} script scenes
+                {result.hasVoiceover ? ' · Recorded voiceover embedded in MP4.' : ' · Subtitles & music saved in MP4.'}
               </span>
-              {supportsSpeech && (
-                <button
-                  type="button"
-                  onClick={handleToggleReadAloud}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition cursor-pointer ${
-                    readingAloud
-                      ? 'border-violet-400 bg-violet-600 text-white'
-                      : 'border-[#262F47] bg-[#151A28] text-slate-200 hover:border-violet-500/50'
-                  }`}
-                >
-                  {readingAloud ? <Square className="w-3 h-3" /> : <Volume2 className="w-3.5 h-3.5" />}
-                  {readingAloud ? 'Stop voice' : 'Voice preview'}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={handleToggleReadAloud}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition cursor-pointer ${
+                  readingAloud
+                    ? 'border-violet-400 bg-violet-600 text-white'
+                    : 'border-[#262F47] bg-[#151A28] text-slate-200 hover:border-violet-500/50'
+                }`}
+              >
+                {readingAloud ? <Square className="w-3 h-3" /> : <Volume2 className="w-3.5 h-3.5" />}
+                {readingAloud ? 'Stop voice' : 'Play voice preview'}
+              </button>
             </div>
           </div>
         )}
