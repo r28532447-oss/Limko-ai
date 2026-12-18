@@ -1217,6 +1217,21 @@ async function resolveAssetToLocalFile(rawUrl: string | undefined, jobDir: strin
     return null;
   }
 
+  // 3.5. Internal API TTS /api/tts?text=...
+  if (trimmed.startsWith('/api/tts')) {
+    const fullTtsUrl = `http://127.0.0.1:${PORT}${trimmed}`;
+    try {
+      const res = await fetch(fullTtsUrl, { signal: AbortSignal.timeout(15_000) });
+      if (!res.ok) return null;
+      const buf = await res.arrayBuffer();
+      const dest = path.resolve(jobDir, `${label}.mp3`);
+      await fsp.writeFile(dest, Buffer.from(buf));
+      return dest;
+    } catch {
+      return null;
+    }
+  }
+
   // 4. Proxied stock URL /api/stock/proxy?url=...
   let remoteStr = trimmed;
   if (trimmed.startsWith('/api/stock/proxy?')) {

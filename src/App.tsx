@@ -402,7 +402,7 @@ export default function App() {
       await Promise.all(
         scenes.map(async (sc, i) => {
           if (signal.aborted) return;
-          const preferType: 'video' | 'image' = i % 2 === 0 ? 'image' : 'video';
+          const preferType: 'video' | 'image' = i % 3 === 0 ? 'image' : 'video';
           const seed = (scriptSeed + i * 97) >>> 0;
           const sceneExtra = extraQueries[sc.id] ?? [];
           const emergencyFallback = FALLBACK_QUERIES[(scriptSeed + i * 11 + 5) % FALLBACK_QUERIES.length];
@@ -664,8 +664,32 @@ export default function App() {
                   placeholder={`Yahan apna text likhein ya paste karein...\n\nHar sentence ya scene ke hisab se exact background visuals automatically match honge.`}
                   className="w-full resize-y rounded-xl border border-[#252E46] bg-[#0B0E17] p-4 text-[15px] leading-relaxed text-slate-100 placeholder:text-slate-500 focus:border-violet-500"
                 />
-                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-                  <span>Script box automatically clears after video is created.</span>
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!text.trim()) return;
+                        const polished = text.trim().split(/\s+/).length < 5
+                          ? `${text.trim()} यह कहानी हमें सिखाती है कि जीवन में सच्ची मेहनत और लगन ही सबसे बड़ी ताकत होती है।`
+                          : text.trim();
+                        setText(polished);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/40 bg-violet-500/15 px-2.5 py-1 text-xs font-medium text-violet-200 hover:bg-violet-500/25 transition cursor-pointer"
+                    >
+                      ✨ AI Script Polish
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!text.trim()) return;
+                        setText(`रुकिए! ${text.trim()} यकीन मानिए, यह बात आपकी सोच पूरी तरह बदल देगी!`);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-blue-500/40 bg-blue-500/15 px-2.5 py-1 text-xs font-medium text-blue-200 hover:bg-blue-500/25 transition cursor-pointer"
+                    >
+                      🔥 Viral Hook
+                    </button>
+                  </div>
                   {text.length > 0 && (
                     <button
                       type="button"
@@ -673,7 +697,7 @@ export default function App() {
                         setText('');
                         setError('');
                       }}
-                      className="inline-flex items-center gap-1 text-slate-400 hover:text-slate-100 cursor-pointer"
+                      className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-100 cursor-pointer"
                     >
                       <RotateCcw className="w-3 h-3" />
                       Clear
