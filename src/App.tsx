@@ -18,7 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AspectRatio, ExportJobState, Scene, ServerCapabilities, StockClip } from './types';
-import { BUILTIN_MUSIC } from './data/catalog';
+import { BUILTIN_CHARACTERS, BUILTIN_MUSIC } from './data/catalog';
 import {
   aspectDimensions,
   createEmptyProject,
@@ -100,7 +100,8 @@ export default function App() {
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('9:16');
   const [voiceGender, setVoiceGender] = useState<'male-deep' | 'male-host' | 'female-warm'>('male-deep');
   const [includeSubtitles, setIncludeSubtitles] = useState(true);
-  const [includeMusic, setIncludeMusic] = useState(true);
+  const [includeMusic, setIncludeMusic] = useState(false);
+  const [selectedCharacterId, setSelectedCharacterId] = useState<string>('none');
 
   // Optional voiceover recording
   const [recordedAudioUrl, setRecordedAudioUrl] = useState<string | null>(null);
@@ -368,6 +369,19 @@ export default function App() {
           const ttsText = sc.subtitleText || submitted;
           sc.audioUrl = `/api/tts?text=${encodeURIComponent(ttsText)}&lang=${detectedLanguage}`;
           sc.audioLabel = 'AI Narration';
+        }
+      }
+
+      if (selectedCharacterId !== 'none') {
+        const foundChar = BUILTIN_CHARACTERS.find((c) => c.id === selectedCharacterId);
+        const charUrl = foundChar?.imageUrl || '/src/assets/images/char_2d_narrator_f_1797510271378.jpg';
+        if (charUrl) {
+          for (const sc of scenes) {
+            sc.characterImageUrl = charUrl;
+            sc.characterPosition = 'right';
+            sc.characterScale = 0.28;
+            sc.characterAnimation = 'talk';
+          }
         }
       }
 
@@ -778,6 +792,40 @@ export default function App() {
                       </button>
                     </div>
                   )}
+                </div>
+              </div>
+
+              {/* Cartoon Character / Talking Avatar Selector */}
+              <div className="rounded-xl border border-[#20283D] bg-[#0D111C] p-3.5 space-y-2">
+                <span className="block text-xs font-semibold text-slate-200">
+                  🤖 Cartoon Character / Talking Avatar (Optional)
+                </span>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCharacterId('none')}
+                    className={`rounded-lg border px-2 py-1.5 text-xs font-medium transition cursor-pointer text-center ${
+                      selectedCharacterId === 'none'
+                        ? 'border-violet-500 bg-violet-500/15 text-violet-100'
+                        : 'border-[#222A3E] bg-[#141A27] text-slate-300 hover:border-[#303B57]'
+                    }`}
+                  >
+                    None (Cinematic)
+                  </button>
+                  {BUILTIN_CHARACTERS.slice(0, 3).map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setSelectedCharacterId(c.id)}
+                      className={`rounded-lg border px-2 py-1.5 text-xs font-medium transition cursor-pointer text-center truncate ${
+                        selectedCharacterId === c.id
+                          ? 'border-violet-500 bg-violet-500/15 text-violet-100'
+                          : 'border-[#222A3E] bg-[#141A27] text-slate-300 hover:border-[#303B57]'
+                      }`}
+                    >
+                      {c.name}
+                    </button>
+                  ))}
                 </div>
               </div>
 

@@ -100,6 +100,10 @@ export interface Scene {
   audioLabel?: string;
   audioDuration?: number;
   character?: SceneCharacterOverlay;
+  characterImageUrl?: string;
+  characterPosition?: CharacterPosition;
+  characterScale?: number;
+  characterAnimation?: CharacterAnimation;
 }
 
 export interface SubtitleStyle {
