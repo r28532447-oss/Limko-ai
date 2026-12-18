@@ -402,7 +402,7 @@ export default function App() {
       await Promise.all(
         scenes.map(async (sc, i) => {
           if (signal.aborted) return;
-          const preferType: 'video' | 'image' = i % 3 === 0 ? 'image' : 'video';
+          const preferType: 'video' | 'image' = 'video';
           const seed = (scriptSeed + i * 97) >>> 0;
           const sceneExtra = extraQueries[sc.id] ?? [];
           const emergencyFallback = FALLBACK_QUERIES[(scriptSeed + i * 11 + 5) % FALLBACK_QUERIES.length];

@@ -1444,7 +1444,7 @@ async function processExportJob(job: ExportJob, payload: ExportRequestBody): Pro
         args.push('-i', audioFile);
         const aIdx = inputIdx++;
         filters.push(
-          `[${aIdx}:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,apad=whole_dur=${duration.toFixed(2)},atrim=0:${duration.toFixed(2)}[aout]`
+          `[${aIdx}:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,equalizer=f=1000:width_type=o:width=2:g=2,bass=g=3,treble=g=1,apad=whole_dur=${duration.toFixed(2)},atrim=0:${duration.toFixed(2)}[aout]`
         );
         audioLabel = '[aout]';
       } else {
